@@ -2,3 +2,4 @@ export * from "./dualChannel.ts";
 export * from "./cognitiveProfile.ts";
 export * from "./orchestrationTask.ts";
 export * from "./health.ts";
+export * from "./learning.ts";

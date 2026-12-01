@@ -1,6 +1,17 @@
 import {
+  AttachmentMetadata,
+  ChatStreamDeltaEvent,
+  ChatStreamErrorEvent,
+  ChatStreamFinalEvent,
+  ChatStreamMetaEvent,
+  ChatStreamStatusEvent,
+  ChatTurnRequest,
+  ConversationDetail,
+  ConversationSummary,
   HealthRoundtripResponse,
+  LearningMode,
   isHealthRoundtripResponse,
+  validateDualChannelResponse,
 } from "@apollon/schemas";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
@@ -11,6 +22,35 @@ export function getApiBaseUrl(): string {
     return configured.replace(/\/+$/, "");
   }
   return DEFAULT_API_URL;
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...(init?.body && !(init.body instanceof FormData)
+        ? { "Content-Type": "application/json" }
+        : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const errBody = (await response.json()) as { detail?: string };
+      if (errBody?.detail) {
+        detail = errBody.detail;
+      }
+    } catch {
+      // Ignore parse failure on non-JSON errors.
+    }
+    throw new Error(detail);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
 }
 
 export async function fetchHealthRoundtrip(
@@ -34,4 +74,174 @@ export async function fetchHealthRoundtrip(
     throw new Error("Backend response failed HealthRoundtripResponse contract validation");
   }
   return data;
+}
+
+export function listConversations(query = ""): Promise<ConversationSummary[]> {
+  const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
+  return requestJson<ConversationSummary[]>(`/api/v1/conversations${qs}`);
+}
+
+export function createConversation(payload: {
+  title?: string;
+  mode: LearningMode;
+  visuals_enabled?: boolean;
+  declared_level?: string | null;
+}): Promise<ConversationDetail> {
+  return requestJson<ConversationDetail>("/api/v1/conversations", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getConversation(conversationId: string): Promise<ConversationDetail> {
+  return requestJson<ConversationDetail>(`/api/v1/conversations/${conversationId}`);
+}
+
+export function updateConversation(
+  conversationId: string,
+  payload: {
+    title?: string;
+    mode?: LearningMode;
+    visuals_enabled?: boolean;
+    declared_level?: string | null;
+  }
+): Promise<ConversationSummary> {
+  return requestJson<ConversationSummary>(`/api/v1/conversations/${conversationId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteConversation(conversationId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/conversations/${conversationId}`, {
+    method: "DELETE",
+  });
+}
+
+export interface UploadableAsset {
+  uri: string;
+  name: string;
+  mimeType: string;
+  webFile?: File;
+}
+
+export async function uploadAttachment(asset: UploadableAsset): Promise<AttachmentMetadata> {
+  const form = new FormData();
+  if (asset.webFile) {
+    form.append("file", asset.webFile, asset.name);
+  } else {
+    form.append("file", {
+      uri: asset.uri,
+      name: asset.name,
+      type: asset.mimeType,
+    } as unknown as Blob);
+  }
+
+  return requestJson<AttachmentMetadata>("/api/v1/assets/upload", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export interface StreamHandlers {
+  onMeta?: (meta: ChatStreamMetaEvent) => void;
+  onStatus?: (status: ChatStreamStatusEvent) => void;
+  onDelta?: (delta: ChatStreamDeltaEvent) => void;
+  onFinal: (finalPayload: ChatStreamFinalEvent) => void;
+  onError?: (err: Error) => void;
+}
+
+function dispatchSseBlock(rawBlock: string, handlers: StreamHandlers): void {
+  const trimmed = rawBlock.trim();
+  if (!trimmed) {
+    return;
+  }
+  let eventName = "message";
+  const dataLines: string[] = [];
+  for (const line of trimmed.split(/\r?\n/)) {
+    if (line.startsWith("event:")) {
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trim());
+    }
+  }
+  if (dataLines.length === 0) {
+    return;
+  }
+  const parsed = JSON.parse(dataLines.join("\n")) as unknown;
+  if (eventName === "meta") {
+    handlers.onMeta?.(parsed as ChatStreamMetaEvent);
+  } else if (eventName === "status") {
+    handlers.onStatus?.(parsed as ChatStreamStatusEvent);
+  } else if (eventName === "delta") {
+    handlers.onDelta?.(parsed as ChatStreamDeltaEvent);
+  } else if (eventName === "final") {
+    const payload = parsed as ChatStreamFinalEvent;
+    const validation = validateDualChannelResponse(payload.response);
+    if (!validation.ok) {
+      throw new Error(`Invalid DualChannelResponse: ${validation.errors.join("; ")}`);
+    }
+    handlers.onFinal(payload);
+  } else if (eventName === "error") {
+    const errPayload = parsed as ChatStreamErrorEvent;
+    throw new Error(errPayload.message || "Streaming error");
+  }
+}
+
+export async function streamChatTurn(
+  request: ChatTurnRequest,
+  handlers: StreamHandlers,
+  signal?: AbortSignal
+): Promise<void> {
+  const response = await fetch(`${getApiBaseUrl()}/api/v1/chat/stream`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify(request),
+    signal,
+  });
+
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const errBody = (await response.json()) as { detail?: string };
+      if (errBody?.detail) {
+        detail = errBody.detail;
+      }
+    } catch {
+      // Ignore parse failure.
+    }
+    const err = new Error(detail);
+    handlers.onError?.(err);
+    throw err;
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const fullText = await response.text();
+    for (const block of fullText.split(/\r?\n\r?\n/)) {
+      dispatchSseBlock(block, handlers);
+    }
+    return;
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop() ?? "";
+    for (const part of parts) {
+      dispatchSseBlock(part, handlers);
+    }
+  }
+  if (buffer.trim()) {
+    dispatchSseBlock(buffer, handlers);
+  }
 }

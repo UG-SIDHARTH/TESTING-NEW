@@ -28,17 +28,35 @@ from .contracts import (
     WorkspaceBlockType,
 )
 
+from .learning import (
+    AttachmentMetadata,
+    ChatTurnRequest,
+    ConversationCreateRequest,
+    ConversationDetail,
+    ConversationSummary,
+    ConversationUpdateRequest,
+    InputType,
+    MessageRecord,
+)
+
 __all__ = [
     "AssessmentResultRef",
+    "AttachmentMetadata",
     "BackendStrategy",
+    "ChatTurnRequest",
     "Citation",
     "CognitiveProfile",
     "CompletedLessonRef",
+    "ConversationCreateRequest",
+    "ConversationDetail",
+    "ConversationSummary",
+    "ConversationUpdateRequest",
     "DiagnosticStateSummary",
     "DualChannelMetadata",
     "DualChannelResponse",
     "HealthDatabaseStatus",
     "HealthRoundtripResponse",
+    "InputType",
     "KnowledgeGap",
     "KnowledgeLevel",
     "LearningMode",
@@ -46,6 +64,7 @@ __all__ = [
     "MODE_STRATEGY_MAP",
     "MathReadinessLevel",
     "MathematicalReadiness",
+    "MessageRecord",
     "OrchestrationPlan",
     "OrchestrationTask",
     "OrganType",

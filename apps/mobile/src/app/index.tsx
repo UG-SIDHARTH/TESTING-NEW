@@ -1,11 +1,22 @@
-import { HealthRoundtripResponse } from "@apollon/schemas";
-import { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
+  AttachmentMetadata,
+  ConversationSummary,
+  LearningMode,
+  MessageRecord,
+} from "@apollon/schemas";
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from "expo-audio";
+import * as Clipboard from "expo-clipboard";
+import { router } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -14,495 +25,783 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { fetchHealthRoundtrip, getApiBaseUrl } from "../services/brainClient";
+import { AttachmentSheetModal } from "../features/learning/AttachmentSheetModal";
+import { HistoryDrawer } from "../features/learning/HistoryDrawer";
+import { MessageList } from "../features/learning/MessageList";
+import { ModeSelectorModal } from "../features/learning/ModeSelectorModal";
+import { OptionsMenuModal } from "../features/learning/OptionsMenuModal";
+import { getModeDefinition } from "../features/learning/modes";
+import {
+  UploadableAsset,
+  deleteConversation,
+  getConversation,
+  listConversations,
+  streamChatTurn,
+  updateConversation,
+  uploadAttachment,
+} from "../services/brainClient";
 import { getMonochromeTheme } from "../theme/tokens";
 
-const MODE_PREVIEWS = [
-  { key: "masterclass", label: "Masterclass", strategy: "STUDY" },
-  { key: "quick", label: "Quick", strategy: "INSTANT" },
-  { key: "theory", label: "Theory", strategy: "ASK (Non-Visual)" },
-  { key: "direct", label: "Direct", strategy: "STUDY (No Diagnostic)" },
-] as const;
-
-export default function PhaseOneHomeScreen() {
+export default function MainLearningScreen() {
   const colorScheme = useColorScheme();
   const theme = getMonochromeTheme(colorScheme);
-  const apiUrl = getApiBaseUrl();
 
-  const [echoInput, setEchoInput] = useState("apollon-phase1-ok");
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [health, setHealth] = useState<HealthRoundtripResponse | null>(null);
+  const [mode, setMode] = useState<LearningMode>("masterclass");
+  const [visualsEnabled, setVisualsEnabled] = useState(true);
+  const [declaredLevel, setDeclaredLevel] = useState("");
 
-  const handleManualCheck = useCallback(async (echoValue: string) => {
-    setLoading(true);
-    setErrorMsg(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyQuery, setHistoryQuery] = useState("");
+
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<MessageRecord[]>([]);
+
+  const [inputText, setInputText] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<AttachmentMetadata[]>([]);
+  const [uploadingAsset, setUploadingAsset] = useState(false);
+
+  const [streaming, setStreaming] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
+  const [streamDelta, setStreamDelta] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+
+  const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [modeModalOpen, setModeModalOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [attachOpen, setAttachOpen] = useState(false);
+
+  const [isRecording, setIsRecording] = useState(false);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+
+  const refreshHistory = useCallback(async (query = "") => {
+    setHistoryLoading(true);
+    setHistoryError(null);
     try {
-      const payload = await fetchHealthRoundtrip(echoValue);
-      setHealth(payload);
+      const items = await listConversations(query);
+      setConversations(items);
     } catch (err) {
-      setHealth(null);
-      setErrorMsg(err instanceof Error ? err.message : "Failed to reach APOLLON Brain");
+      setHistoryError(err instanceof Error ? err.message : "Failed to load history");
     } finally {
-      setLoading(false);
+      setHistoryLoading(false);
     }
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    fetchHealthRoundtrip("apollon-phase1-ok")
-      .then((payload) => {
+    listConversations("")
+      .then((items) => {
         if (!cancelled) {
-          setHealth(payload);
-          setErrorMsg(null);
-          setLoading(false);
+          setConversations(items);
         }
       })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setHealth(null);
-          setErrorMsg(err instanceof Error ? err.message : "Failed to reach APOLLON Brain");
-          setLoading(false);
-        }
+      .catch(() => {
+        // Initial load failures surface when opening drawer or sending a turn.
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const statusColor = errorMsg
-    ? theme.statusError
-    : health?.status === "ok"
-      ? theme.statusSuccess
-      : theme.statusWarning;
+  const handleSelectConversation = useCallback(async (id: string) => {
+    setBannerMsg(null);
+    try {
+      const detail = await getConversation(id);
+      setActiveConvId(detail.id);
+      setMode(detail.mode);
+      setVisualsEnabled(detail.visuals_enabled);
+      setDeclaredLevel(detail.declared_level ?? "");
+      setMessages(detail.messages);
+    } catch (err) {
+      setBannerMsg(err instanceof Error ? err.message : "Failed to open conversation");
+    }
+  }, []);
 
-  const statusLabel = errorMsg
-    ? "DISCONNECTED"
-    : loading && !health
-      ? "CHECKING"
-      : (health?.status ?? "UNKNOWN").toUpperCase();
+  const handleNewConversation = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    setActiveConvId(null);
+    setMessages([]);
+    setPendingAttachments([]);
+    setStreamDelta("");
+    setStreamStatus(null);
+    setBannerMsg(null);
+  }, []);
+
+  const handleRenameConversation = useCallback(
+    async (id: string, newTitle: string) => {
+      await updateConversation(id, { title: newTitle });
+      await refreshHistory(historyQuery);
+    },
+    [historyQuery, refreshHistory]
+  );
+
+  const handleDeleteConversation = useCallback(
+    async (id: string) => {
+      await deleteConversation(id);
+      if (id === activeConvId) {
+        handleNewConversation();
+      }
+      await refreshHistory(historyQuery);
+    },
+    [activeConvId, handleNewConversation, historyQuery, refreshHistory]
+  );
+
+  const handleAssetPicked = useCallback(async (asset: UploadableAsset) => {
+    setUploadingAsset(true);
+    setBannerMsg(null);
+    try {
+      const uploaded = await uploadAttachment(asset);
+      setPendingAttachments((prev) => [...prev, uploaded]);
+    } catch (err) {
+      setBannerMsg(err instanceof Error ? err.message : "Attachment upload failed");
+    } finally {
+      setUploadingAsset(false);
+    }
+  }, []);
+
+  const handleSend = useCallback(
+    async (overrideText?: string) => {
+      const textToSend = (overrideText ?? inputText).trim();
+      if (!textToSend && pendingAttachments.length === 0) {
+        return;
+      }
+      if (streaming) {
+        return;
+      }
+
+      setBannerMsg(null);
+      if (!overrideText) {
+        setInputText("");
+      }
+      const attachmentsToSend = [...pendingAttachments];
+      setPendingAttachments([]);
+
+      const optimisticUserMsg: MessageRecord = {
+        id: `temp-${Date.now()}`,
+        conversation_id: activeConvId ?? "pending",
+        role: "user",
+        raw_text: textToSend || "Uploaded academic material",
+        input_type: attachmentsToSend.some((a) => a.kind === "audio")
+          ? "voice"
+          : attachmentsToSend.length > 0
+            ? "document"
+            : "text",
+        dual_channel: null,
+        attachments: attachmentsToSend,
+        created_at: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, optimisticUserMsg]);
+      setStreaming(true);
+      setStreamStatus("Connecting to APOLLON Brain...");
+      setStreamDelta("");
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        await streamChatTurn(
+          {
+            conversation_id: activeConvId,
+            mode,
+            message_text: textToSend,
+            input_type: optimisticUserMsg.input_type,
+            visuals_enabled: visualsEnabled,
+            declared_level: mode === "direct" && declaredLevel.trim() ? declaredLevel.trim() : null,
+            attachment_ids: attachmentsToSend.map((a) => a.asset_id),
+          },
+          {
+            onMeta: (meta) => {
+              setActiveConvId(meta.conversation_id);
+            },
+            onStatus: (st) => {
+              setStreamStatus(st.detail);
+            },
+            onDelta: (delta) => {
+              setStreamDelta((prev) => prev + delta.text_chunk);
+            },
+            onFinal: (finalPayload) => {
+              setActiveConvId(finalPayload.conversation.id);
+              setMessages((prev) => {
+                const withoutOptimistic = prev.filter((m) => m.id !== optimisticUserMsg.id);
+                return [
+                  ...withoutOptimistic,
+                  finalPayload.user_message,
+                  finalPayload.assistant_message,
+                ];
+              });
+              void refreshHistory(historyQuery);
+            },
+          },
+          controller.signal
+        );
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setBannerMsg(err instanceof Error ? err.message : "Failed to stream response");
+        }
+      } finally {
+        setStreaming(false);
+        setStreamStatus(null);
+        setStreamDelta("");
+        abortRef.current = null;
+      }
+    },
+    [
+      activeConvId,
+      declaredLevel,
+      historyQuery,
+      inputText,
+      mode,
+      pendingAttachments,
+      refreshHistory,
+      streaming,
+      visualsEnabled,
+    ]
+  );
+
+  const handleMicPress = useCallback(async () => {
+    setBannerMsg(null);
+    if (isRecording) {
+      try {
+        await audioRecorder.stop();
+        setIsRecording(false);
+        const uri = audioRecorder.uri;
+        if (uri) {
+          let webFile: File | undefined;
+          if (Platform.OS === "web") {
+            const resp = await fetch(uri);
+            const blob = await resp.blob();
+            webFile = new File([blob], `voice_${Date.now()}.webm`, {
+              type: blob.type || "audio/webm",
+            });
+          }
+          await handleAssetPicked({
+            uri,
+            name: `voice_${Date.now()}.m4a`,
+            mimeType: Platform.OS === "web" ? "audio/webm" : "audio/m4a",
+            webFile,
+          });
+          setBannerMsg(
+            "Audio recorded and attached. Speech-to-text transcription connects in Phase 4; type any note or press Send."
+          );
+        }
+      } catch (err) {
+        setIsRecording(false);
+        setBannerMsg(err instanceof Error ? err.message : "Could not finish recording");
+      }
+      return;
+    }
+
+    const perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) {
+      setBannerMsg(
+        "Microphone permission denied. Text input and attachments remain fully available."
+      );
+      return;
+    }
+    try {
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      setIsRecording(true);
+    } catch (err) {
+      setIsRecording(false);
+      setBannerMsg(
+        err instanceof Error
+          ? `Audio capture unavailable here (${err.message}). Type your question instead.`
+          : "Audio capture unavailable; use text input."
+      );
+    }
+  }, [audioRecorder, handleAssetPicked, isRecording]);
+
+  const handleCancelRecording = useCallback(async () => {
+    try {
+      await audioRecorder.stop();
+    } catch {
+      // Ignore stop errors on cancel.
+    } finally {
+      setIsRecording(false);
+      setBannerMsg("Voice recording cancelled.");
+    }
+  }, [audioRecorder]);
+
+  const handleCopyConversation = useCallback(async () => {
+    if (messages.length === 0) {
+      setBannerMsg("Nothing to copy in an empty conversation.");
+      return;
+    }
+    const transcript = messages
+      .map((m) => `${m.role === "user" ? "Student" : "APOLLON"}: ${m.raw_text}`)
+      .join("\n\n");
+    await Clipboard.setStringAsync(transcript);
+    setBannerMsg("Conversation copied to clipboard.");
+  }, [messages]);
+
+  const activeModeDef = getModeDefinition(mode);
 
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: theme.background }]}
       edges={["top", "bottom", "left", "right"]}
     >
+      {/* Top Bar: History Drawer (left) · Mode Selector (center) · Three-dot Menu (right) */}
+      <View style={[styles.topBar, { borderBottomColor: theme.border }]}>
+        <Pressable
+          testID="history-drawer-button"
+          accessibilityRole="button"
+          accessibilityLabel="Open Conversation History"
+          onPress={() => {
+            setDrawerOpen(true);
+            void refreshHistory(historyQuery);
+          }}
+          style={[styles.iconBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
+        >
+          <Text style={[styles.iconText, { color: theme.textPrimary }]}>☰</Text>
+        </Pressable>
+
+        <Pressable
+          testID="mode-selector-button"
+          accessibilityRole="button"
+          accessibilityLabel={`Learning mode: ${activeModeDef.label}`}
+          onPress={() => setModeModalOpen(true)}
+          style={[styles.modePill, { borderColor: theme.border, backgroundColor: theme.surface }]}
+        >
+          <Text style={[styles.modePillLabel, { color: theme.textPrimary }]}>
+            {activeModeDef.label} ▾
+          </Text>
+          <Text style={[styles.modePillSub, { color: theme.textMuted }]}>
+            {activeModeDef.strategyLabel}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          testID="options-menu-button"
+          accessibilityRole="button"
+          accessibilityLabel="Conversation Options Menu"
+          onPress={() => setMenuOpen(true)}
+          style={[styles.iconBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
+        >
+          <Text style={[styles.iconText, { color: theme.textPrimary }]}>⋮</Text>
+        </Pressable>
+      </View>
+
+      {/* Main Chat / Lecture Stream */}
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={styles.container}>
-            {/* Brand Header */}
-            <View style={styles.headerRow}>
-              <View style={styles.headerTextWrap}>
-                <Text style={[styles.brandEyebrow, { color: theme.textMuted }]}>
-                  PHASE 1 · MONOREPO FOUNDATION
+        <MessageList
+          theme={theme}
+          activeMode={mode}
+          messages={messages}
+          streaming={streaming}
+          streamStatus={streamStatus}
+          streamDelta={streamDelta}
+          onUseStarterPrompt={(starter) => {
+            setInputText(starter);
+          }}
+        />
+
+        {/* Status / Permission / Error Banner */}
+        {bannerMsg ? (
+          <View
+            style={[
+              styles.banner,
+              { backgroundColor: theme.surfaceElevated, borderTopColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.bannerText, { color: theme.textPrimary }]}>{bannerMsg}</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setBannerMsg(null)}
+              style={styles.bannerClose}
+            >
+              <Text style={[styles.bannerCloseText, { color: theme.textMuted }]}>Dismiss</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* Bottom Input Dock */}
+        <View style={[styles.dock, { borderTopColor: theme.border, backgroundColor: theme.background }]}>
+          {pendingAttachments.length > 0 || uploadingAsset ? (
+            <View style={styles.pendingRow}>
+              {uploadingAsset ? (
+                <Text style={[styles.uploadingText, { color: theme.textSecondary }]}>
+                  Uploading attachment...
                 </Text>
-                <Text style={[styles.brandTitle, { color: theme.textPrimary }]}>
-                  APOLLON
-                </Text>
-                <Text style={[styles.brandSubtitle, { color: theme.textSecondary }]}>
-                  Adaptive Scientific AI Tutor & Academic Collaboration
-                </Text>
-              </View>
-              <View
+              ) : null}
+              {pendingAttachments.map((att) => (
+                <View
+                  key={att.asset_id}
+                  style={[
+                    styles.pendingChip,
+                    { backgroundColor: theme.surface, borderColor: theme.border },
+                  ]}
+                >
+                  <Text numberOfLines={1} style={[styles.pendingName, { color: theme.textPrimary }]}>
+                    {att.filename}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${att.filename}`}
+                    onPress={() =>
+                      setPendingAttachments((prev) =>
+                        prev.filter((item) => item.asset_id !== att.asset_id)
+                      )
+                    }
+                    style={styles.removeChipBtn}
+                  >
+                    <Text style={[styles.removeChipText, { color: theme.textMuted }]}>✕</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {isRecording ? (
+            <View
+              style={[
+                styles.recordingBar,
+                { backgroundColor: theme.surface, borderColor: theme.statusError },
+              ]}
+            >
+              <Text style={[styles.recordingText, { color: theme.statusError }]}>
+                ● Recording voice question...
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  void handleCancelRecording();
+                }}
+                style={[styles.recBtn, { borderColor: theme.border }]}
+              >
+                <Text style={[styles.recBtnText, { color: theme.textPrimary }]}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  void handleMicPress();
+                }}
+                style={[styles.recBtn, { backgroundColor: theme.buttonFill }]}
+              >
+                <Text style={[styles.recBtnText, { color: theme.buttonText }]}>Attach</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          <View style={styles.inputRow}>
+            <Pressable
+              testID="plus-attachment-button"
+              accessibilityRole="button"
+              accessibilityLabel="Add camera, gallery, or document attachment"
+              onPress={() => setAttachOpen(true)}
+              style={[styles.iconBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
+            >
+              <Text style={[styles.plusText, { color: theme.textPrimary }]}>+</Text>
+            </Pressable>
+
+            <TextInput
+              testID="chat-text-input"
+              accessibilityLabel="Ask APOLLON a question"
+              value={inputText}
+              onChangeText={setInputText}
+              placeholder={`Ask in ${activeModeDef.label} mode...`}
+              placeholderTextColor={theme.textMuted}
+              multiline
+              style={[
+                styles.textInput,
+                {
+                  color: theme.textPrimary,
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                },
+              ]}
+            />
+
+            <Pressable
+              testID="mic-button"
+              accessibilityRole="button"
+              accessibilityLabel="Voice input"
+              onPress={() => {
+                void handleMicPress();
+              }}
+              style={[
+                styles.iconBtn,
+                {
+                  borderColor: isRecording ? theme.statusError : theme.border,
+                  backgroundColor: theme.surface,
+                },
+              ]}
+            >
+              <Text style={[styles.micText, { color: isRecording ? theme.statusError : theme.textPrimary }]}>
+                Mic
+              </Text>
+            </Pressable>
+
+            {streaming ? (
+              <Pressable
+                testID="stop-stream-button"
+                accessibilityRole="button"
+                accessibilityLabel="Stop generating"
+                onPress={() => abortRef.current?.abort()}
+                style={[styles.sendBtn, { backgroundColor: theme.statusError }]}
+              >
+                <Text style={[styles.sendText, { color: "#FFFFFF" }]}>Stop</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                testID="send-button"
+                accessibilityRole="button"
+                accessibilityLabel="Send message"
+                onPress={() => {
+                  void handleSend();
+                }}
                 style={[
-                  styles.themeBadge,
-                  { borderColor: theme.border, backgroundColor: theme.surface },
+                  styles.sendBtn,
+                  {
+                    backgroundColor: theme.buttonFill,
+                    opacity: inputText.trim() || pendingAttachments.length > 0 ? 1 : 0.45,
+                  },
                 ]}
               >
-                <Text style={[styles.themeBadgeText, { color: theme.textPrimary }]}>
-                  OS: {theme.scheme.toUpperCase()}
-                </Text>
-              </View>
-            </View>
-
-            {/* Health Round-Trip Card */}
-            <View
-              testID="health-card"
-              style={[
-                styles.card,
-                { backgroundColor: theme.surface, borderColor: theme.border },
-              ]}
-            >
-              <View style={styles.cardHeader}>
-                <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
-                  Brain & Database Round Trip
-                </Text>
-                <View style={styles.statusPill}>
-                  <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-                  <Text
-                    testID="health-status-label"
-                    style={[styles.statusText, { color: statusColor }]}
-                  >
-                    {statusLabel}
-                  </Text>
-                </View>
-              </View>
-
-              <Text style={[styles.metaLine, { color: theme.textSecondary }]}>
-                Endpoint: {apiUrl}/api/v1/health/roundtrip
-              </Text>
-
-              {loading && !health ? (
-                <View style={styles.loadingBox}>
-                  <ActivityIndicator color={theme.textPrimary} />
-                  <Text style={[styles.metaLine, { color: theme.textSecondary }]}>
-                    Running live health check against FastAPI & SQLite...
-                  </Text>
-                </View>
-              ) : null}
-
-              {errorMsg ? (
-                <View
-                  style={[
-                    styles.errorBox,
-                    { borderColor: theme.statusError, backgroundColor: theme.surfaceElevated },
-                  ]}
-                >
-                  <Text style={[styles.errorText, { color: theme.statusError }]}>
-                    {errorMsg}
-                  </Text>
-                </View>
-              ) : null}
-
-              {health ? (
-                <View style={styles.metricsGrid}>
-                  <MetricRow
-                    label="Service"
-                    value={`${health.service} (${health.environment})`}
-                    theme={theme}
-                  />
-                  <MetricRow
-                    label="Database"
-                    value={`${health.database.dialect} · ${health.database.connected ? "connected" : "offline"} · ${health.database.tables_count} tables`}
-                    theme={theme}
-                  />
-                  <MetricRow
-                    label="Alembic Revision"
-                    value={health.alembic_revision ?? "none"}
-                    theme={theme}
-                  />
-                  <MetricRow
-                    label="Schema Contract"
-                    value={`v${health.schema_contract_version}`}
-                    theme={theme}
-                  />
-                  <MetricRow
-                    label="Round-Trip Echo"
-                    value={health.roundtrip_echo}
-                    theme={theme}
-                  />
-
-                  <View style={[styles.checksSection, { borderTopColor: theme.border }]}>
-                    {Object.entries(health.checks).map(([key, passed]) => (
-                      <View key={key} style={styles.checkRow}>
-                        <Text style={[styles.checkKey, { color: theme.textSecondary }]}>
-                          {key}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.checkVal,
-                            { color: passed ? theme.statusSuccess : theme.statusError },
-                          ]}
-                        >
-                          {passed ? "PASS" : "FAIL"}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Interactive Echo Test */}
-              <View style={styles.controlsBlock}>
-                <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
-                  Test Round-Trip Echo Payload
-                </Text>
-                <TextInput
-                  testID="echo-input"
-                  accessibilityLabel="Echo payload"
-                  value={echoInput}
-                  onChangeText={setEchoInput}
-                  placeholder="Enter round-trip echo string"
-                  placeholderTextColor={theme.textMuted}
-                  style={[
-                    styles.input,
-                    {
-                      color: theme.textPrimary,
-                      backgroundColor: theme.inputBackground,
-                      borderColor: theme.border,
-                    },
-                  ]}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                <Pressable
-                  testID="verify-button"
-                  accessibilityRole="button"
-                  accessibilityLabel="Verify Backend Round Trip"
-                  onPress={() => {
-                    void handleManualCheck(echoInput);
-                  }}
-                  style={({ pressed }) => [
-                    styles.primaryButton,
-                    {
-                      backgroundColor: theme.buttonFill,
-                      opacity: pressed || loading ? 0.8 : 1,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.primaryButtonText, { color: theme.buttonText }]}>
-                    {loading ? "Verifying..." : "Verify Backend Round Trip"}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-
-            {/* Phase 2 Preview Architecture Card */}
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: theme.surface, borderColor: theme.border },
-              ]}
-            >
-              <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
-                Planned Learning Modes (Phase 2)
-              </Text>
-              <Text style={[styles.metaLine, { color: theme.textSecondary }]}>
-                Each user mode maps deterministically to a backend Brain strategy:
-              </Text>
-              <View style={styles.modeList}>
-                {MODE_PREVIEWS.map((item) => (
-                  <View
-                    key={item.key}
-                    style={[
-                      styles.modeChip,
-                      {
-                        borderColor: theme.border,
-                        backgroundColor: theme.surfaceElevated,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.modeName, { color: theme.textPrimary }]}>
-                      {item.label}
-                    </Text>
-                    <Text style={[styles.modeStrategy, { color: theme.textMuted }]}>
-                      {item.strategy}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            </View>
+                <Text style={[styles.sendText, { color: theme.buttonText }]}>Send</Text>
+              </Pressable>
+            )}
           </View>
-        </ScrollView>
+        </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
-  );
-}
 
-function MetricRow({
-  label,
-  value,
-  theme,
-}: {
-  label: string;
-  value: string;
-  theme: ReturnType<typeof getMonochromeTheme>;
-}) {
-  return (
-    <View style={styles.metricRow}>
-      <Text style={[styles.metricLabel, { color: theme.textMuted }]}>{label}</Text>
-      <Text style={[styles.metricValue, { color: theme.textPrimary }]}>{value}</Text>
-    </View>
+      {/* Modals & Drawers */}
+      <HistoryDrawer
+        visible={drawerOpen}
+        theme={theme}
+        conversations={conversations}
+        activeConversationId={activeConvId}
+        searchQuery={historyQuery}
+        loading={historyLoading}
+        error={historyError}
+        onSearchChange={(q) => {
+          setHistoryQuery(q);
+          void refreshHistory(q);
+        }}
+        onClose={() => setDrawerOpen(false)}
+        onSelectConversation={(id) => {
+          void handleSelectConversation(id);
+        }}
+        onNewConversation={handleNewConversation}
+        onRenameConversation={handleRenameConversation}
+        onDeleteConversation={handleDeleteConversation}
+      />
+
+      <ModeSelectorModal
+        visible={modeModalOpen}
+        theme={theme}
+        selectedMode={mode}
+        declaredLevel={declaredLevel}
+        onChangeDeclaredLevel={setDeclaredLevel}
+        onSelectMode={(nextMode) => setMode(nextMode)}
+        onClose={() => setModeModalOpen(false)}
+      />
+
+      <OptionsMenuModal
+        visible={menuOpen}
+        theme={theme}
+        visualsEnabled={visualsEnabled}
+        onClose={() => setMenuOpen(false)}
+        onNewConversation={handleNewConversation}
+        onCopyConversation={() => {
+          void handleCopyConversation();
+        }}
+        onShareConversation={() => {
+          setBannerMsg(
+            "Complete learning-session sharing (confirmation -> recipient notification -> read-only view) ships in Phase 6."
+          );
+        }}
+        onOpenSocialChat={() => router.push("/social")}
+        onToggleVisuals={() => setVisualsEnabled((prev) => !prev)}
+        onOpenHealth={() => router.push("/health")}
+      />
+
+      <AttachmentSheetModal
+        visible={attachOpen}
+        theme={theme}
+        onClose={() => setAttachOpen(false)}
+        onAssetPicked={handleAssetPicked}
+      />
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   safeArea: { flex: 1 },
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingVertical: 20,
-    alignItems: "center",
-  },
-  container: {
-    width: "100%",
-    maxWidth: 720,
-    gap: 16,
-  },
-  headerRow: {
+  topBar: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
-    alignItems: "flex-start",
-    gap: 12,
-  },
-  headerTextWrap: {
-    flex: 1,
-    gap: 4,
-  },
-  brandEyebrow: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 1.2,
-  },
-  brandTitle: {
-    fontSize: 28,
-    fontWeight: "800",
-    letterSpacing: 1.5,
-  },
-  brandSubtitle: {
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  themeBadge: {
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  themeBadgeText: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.6,
-  },
-  card: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 16,
-    gap: 12,
-  },
-  cardHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  cardTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-  },
-  statusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  statusText: {
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.8,
-  },
-  metaLine: {
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  loadingBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 8,
-  },
-  errorBox: {
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 12,
-  },
-  errorText: {
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  metricsGrid: {
-    gap: 8,
-  },
-  metricRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    gap: 12,
-  },
-  metricLabel: {
-    fontSize: 13,
-    flexShrink: 0,
-  },
-  metricValue: {
-    fontSize: 13,
-    fontWeight: "600",
-    textAlign: "right",
-    flex: 1,
-  },
-  checksSection: {
-    borderTopWidth: 1,
-    paddingTop: 10,
-    marginTop: 4,
-    gap: 6,
-  },
-  checkRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  checkKey: {
-    fontSize: 13,
-  },
-  checkVal: {
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.6,
-  },
-  controlsBlock: {
-    gap: 10,
-    marginTop: 4,
-  },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  input: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    fontSize: 15,
-  },
-  primaryButton: {
-    minHeight: 48,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 16,
-  },
-  primaryButtonText: {
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  modeList: {
-    gap: 8,
-  },
-  modeChip: {
-    borderWidth: 1,
-    borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
+    borderBottomWidth: 1,
+    gap: 8,
   },
-  modeName: {
+  iconBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
+  iconText: {
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  plusText: {
+    fontSize: 22,
+    fontWeight: "600",
+  },
+  micText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  modePill: {
+    flex: 1,
+    maxWidth: 320,
+    minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modePillLabel: {
     fontSize: 14,
     fontWeight: "700",
   },
-  modeStrategy: {
+  modePillSub: {
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  banner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    gap: 10,
+  },
+  bannerText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  bannerClose: {
+    minHeight: 36,
+    justifyContent: "center",
+    paddingHorizontal: 6,
+  },
+  bannerCloseText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  dock: {
+    borderTopWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+    width: "100%",
+    maxWidth: 800,
+    alignSelf: "center",
+  },
+  pendingRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    alignItems: "center",
+  },
+  uploadingText: {
     fontSize: 12,
     fontWeight: "600",
+  },
+  pendingChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingLeft: 10,
+    gap: 4,
+    maxWidth: 200,
+  },
+  pendingName: {
+    fontSize: 12,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
+  removeChipBtn: {
+    minWidth: 32,
+    minHeight: 32,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  removeChipText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  recordingBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 8,
+    gap: 8,
+  },
+  recordingText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  recBtn: {
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderRadius: 8,
+    justifyContent: "center",
+  },
+  recBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  inputRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 8,
+  },
+  textInput: {
+    flex: 1,
+    minHeight: 44,
+    maxHeight: 130,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+  },
+  sendBtn: {
+    minHeight: 44,
+    minWidth: 62,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 14,
+  },
+  sendText: {
+    fontSize: 14,
+    fontWeight: "700",
   },
 });
