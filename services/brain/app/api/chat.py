@@ -12,7 +12,7 @@ from apollon_schemas import (
     MODE_STRATEGY_MAP,
     AttachmentMetadata,
     ChatTurnRequest,
-    DualChannelResponse,
+    DiagnosticStateSummary,
 )
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -20,10 +20,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.conversations import serialize_conversation, serialize_message
+from app.brain import BrainOrchestrator
 from app.core.bootstrap import ensure_local_student
 from app.db.models import Asset, Conversation, Message
 from app.db.session import get_db_session
-from app.services.phase2_responder import derive_conversation_title, stream_phase2_turn
+from app.services.phase2_responder import (
+    _advance_masterclass_diagnostic,
+    derive_conversation_title,
+    infer_subject,
+)
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
@@ -127,10 +132,37 @@ async def stream_chat_turn(
                 },
             )
 
-            final_response: DualChannelResponse | None = None
-            inferred_subject: str | None = None
-            async for ev_name, ev_data in stream_phase2_turn(
-                session=session,
+            status_queue: list[tuple[str, str]] = []
+
+            async def _collect_status(stage: str, detail: str) -> None:
+                status_queue.append((stage, detail))
+
+            diag_state: DiagnosticStateSummary | None = None
+            diag_question = ""
+            subject = infer_subject(user_msg.raw_text or "")
+            if payload.mode == "masterclass":
+                yield _sse_frame(
+                    "status",
+                    {"stage": "diagnostic", "detail": "Updating adaptive diagnostic state..."},
+                )
+                diag_state, diag_question = await _advance_masterclass_diagnostic(
+                    session=session,
+                    conversation_id=conv.id,
+                    user_id=user.id,
+                    subject=subject,
+                    user_text=user_msg.raw_text or "Uploaded academic materials",
+                )
+            elif payload.mode == "direct":
+                diag_state = DiagnosticStateSummary(
+                    active=False,
+                    question_index=0,
+                    max_questions=6,
+                    question_type="open_ended",
+                    status="skipped",
+                )
+
+            orchestrator = BrainOrchestrator()
+            final_response = await orchestrator.run_turn(
                 conversation_id=conv.id,
                 user_id=user.id,
                 mode=payload.mode,
@@ -138,19 +170,22 @@ async def stream_chat_turn(
                 attachments=attachments,
                 visuals_enabled=payload.visuals_enabled,
                 declared_level=payload.declared_level,
-            ):
-                if ev_name == "validated_payload":
-                    final_response = DualChannelResponse.model_validate(ev_data["response"])
-                    inferred_subject = ev_data.get("subject")
-                else:
-                    yield _sse_frame(ev_name, ev_data)
+                diagnostic_state=diag_state,
+                diagnostic_question=diag_question,
+                on_status=_collect_status,
+            )
 
-            if final_response is None:
-                yield _sse_frame("error", {"message": "Response synthesis produced no output."})
-                return
+            for stage, detail in status_queue:
+                yield _sse_frame("status", {"stage": stage, "detail": detail})
 
-            if inferred_subject and not conv.subject:
-                conv.subject = inferred_subject
+            words = final_response.voice_script.text.split(" ")
+            for idx in range(0, len(words), 6):
+                chunk = " ".join(words[idx : idx + 6])
+                suffix = " " if idx + 6 < len(words) else ""
+                yield _sse_frame("delta", {"text_chunk": chunk + suffix})
+
+            if not conv.subject:
+                conv.subject = subject
 
             assistant_msg = Message(
                 id=final_response.message_id,

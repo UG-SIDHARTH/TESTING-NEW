@@ -5,6 +5,10 @@ description = "APOLLON simulation, Manim rendering, and C++ numerical compute wo
 requires-python = ">=3.12"
 dependencies = [
   "apollon-schemas",
+  "numpy>=2.1.0,<3.0.0",
+  "pybind11>=2.13.6,<3.0.0",
+  "scipy>=1.14.0,<2.0.0",
+  "setuptools>=75.0.0",
 ]
 
 [dependency-groups]

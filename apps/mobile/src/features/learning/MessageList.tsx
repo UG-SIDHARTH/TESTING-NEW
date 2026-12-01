@@ -267,6 +267,26 @@ function WorkspaceBlockView({
       </View>
     );
   }
+  if (block.type === "calculation_result") {
+    return (
+      <View
+        style={[
+          styles.innerBox,
+          { backgroundColor: theme.background, borderColor: theme.statusSuccess },
+        ]}
+      >
+        <Text style={[styles.boxLabel, { color: theme.statusSuccess }]}>
+          VERIFIED COMPUTATION · {String(c.method ?? "scipy").toUpperCase()}
+        </Text>
+        <Text style={[styles.blockHeading, { color: theme.textPrimary }]}>
+          {String(c.value ?? "")} {String(c.unit ?? "")}
+        </Text>
+        <Text style={[styles.noteText, { color: theme.textSecondary }]}>
+          {JSON.stringify(c.details ?? {})}
+        </Text>
+      </View>
+    );
+  }
   return (
     <Text style={[styles.bodyText, { color: theme.textPrimary }]}>
       {String(c.text ?? JSON.stringify(c))}
