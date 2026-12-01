@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://apollon.local/schemas/cognitive_profile.schema.json",
+  "title": "CognitiveProfile",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "profile_id",
+    "user_id",
+    "subject",
+    "current_knowledge_level",
+    "confidence_score",
+    "mastered_concepts",
+    "missing_prerequisites",
+    "exact_knowledge_gaps",
+    "mathematical_readiness",
+    "previously_completed_lessons",
+    "assessment_results",
+    "preferred_explanation_depth",
+    "learning_mode_preferences",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "profile_id": { "type": "string", "minLength": 1 },
+    "user_id": { "type": "string", "minLength": 1 },
+    "subject": { "type": "string", "minLength": 1 },
+    "current_knowledge_level": {
+      "type": "string",
+      "enum": ["foundational", "developing", "intermediate", "university", "advanced_research"]
+    },
+    "confidence_score": { "type": "number", "minimum": 0, "maximum": 1 },
+    "mastered_concepts": { "type": "array", "items": { "type": "string" } },
+    "missing_prerequisites": { "type": "array", "items": { "type": "string" } },
+    "exact_knowledge_gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["topic", "description", "severity", "detected_at"],
+        "properties": {
+          "topic": { "type": "string" },
+          "description": { "type": "string" },
+          "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+          "detected_at": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "mathematical_readiness": {
+      "type": "object",
+      "required": ["algebra", "calculus", "linear_algebra", "differential_equations", "vector_calculus", "numerical_methods"],
+      "properties": {
+        "algebra": { "type": "string", "enum": ["unknown", "basic", "proficient", "advanced"] },
+        "calculus": { "type": "string", "enum": ["unknown", "basic", "proficient", "advanced"] },
+        "linear_algebra": { "type": "string", "enum": ["unknown", "basic", "proficient", "advanced"] },
+        "differential_equations": { "type": "string", "enum": ["unknown", "basic", "proficient", "advanced"] },
+        "vector_calculus": { "type": "string", "enum": ["unknown", "basic", "proficient", "advanced"] },
+        "numerical_methods": { "type": "string", "enum": ["unknown", "basic", "proficient", "advanced"] }
+      },
+      "additionalProperties": false
+    },
+    "previously_completed_lessons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["conversation_id", "topic", "completed_at"],
+        "properties": {
+          "conversation_id": { "type": "string" },
+          "topic": { "type": "string" },
+          "completed_at": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "assessment_results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["assessment_id", "topic", "format", "score", "max_score", "completed_at"],
+        "properties": {
+          "assessment_id": { "type": "string" },
+          "topic": { "type": "string" },
+          "format": { "type": "string" },
+          "score": { "type": "number", "minimum": 0 },
+          "max_score": { "type": "number", "exclusiveMinimum": 0 },
+          "completed_at": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "preferred_explanation_depth": {
+      "type": "string",
+      "enum": ["intuitive", "balanced", "rigorous", "research"]
+    },
+    "learning_mode_preferences": {
+      "type": "object",
+      "required": ["default_mode", "visuals_enabled", "tts_enabled"],
+      "properties": {
+        "default_mode": { "type": "string", "enum": ["masterclass", "quick", "theory", "direct"] },
+        "visuals_enabled": { "type": "boolean" },
+        "tts_enabled": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "updated_at": { "type": "string" }
+  },
+  "additionalProperties": false
+}

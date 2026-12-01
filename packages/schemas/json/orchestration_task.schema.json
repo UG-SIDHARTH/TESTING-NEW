@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://apollon.local/schemas/orchestration_task.schema.json",
+  "title": "OrchestrationPlan",
+  "type": "object",
+  "required": [
+    "plan_id",
+    "request_id",
+    "conversation_id",
+    "user_id",
+    "mode",
+    "strategy",
+    "subject",
+    "complexity",
+    "requires_research",
+    "requires_math_verification",
+    "requires_visual_2d",
+    "requires_sim_3d",
+    "requires_manim",
+    "tasks"
+  ],
+  "properties": {
+    "plan_id": { "type": "string", "minLength": 1 },
+    "request_id": { "type": "string", "minLength": 1 },
+    "conversation_id": { "type": "string", "minLength": 1 },
+    "user_id": { "type": "string", "minLength": 1 },
+    "mode": { "type": "string", "enum": ["masterclass", "quick", "theory", "direct"] },
+    "strategy": { "type": "string", "enum": ["STUDY", "INSTANT", "ASK"] },
+    "subject": { "type": "string", "minLength": 1 },
+    "complexity": { "type": "string", "enum": ["low", "medium", "high", "research"] },
+    "requires_research": { "type": "boolean" },
+    "requires_math_verification": { "type": "boolean" },
+    "requires_visual_2d": { "type": "boolean" },
+    "requires_sim_3d": { "type": "boolean" },
+    "requires_manim": { "type": "boolean" },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["task_id", "organ", "prompt_id", "depends_on", "concurrency_group", "timeout_ms", "max_retries", "required", "payload"],
+        "properties": {
+          "task_id": { "type": "string", "minLength": 1 },
+          "organ": {
+            "type": "string",
+            "enum": ["ollama", "gpt_oss", "perplexity", "gemini", "scipy", "cpp", "manim", "threejs"]
+          },
+          "prompt_id": { "type": "string" },
+          "depends_on": { "type": "array", "items": { "type": "string" } },
+          "concurrency_group": { "type": "string", "enum": ["llm", "compute", "render", "io"] },
+          "timeout_ms": { "type": "integer", "minimum": 100 },
+          "max_retries": { "type": "integer", "minimum": 0, "maximum": 5 },
+          "required": { "type": "boolean" },
+          "payload": { "type": "object" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

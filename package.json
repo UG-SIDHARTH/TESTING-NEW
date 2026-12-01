@@ -1,0 +1,18 @@
+{
+  "name": "apollon-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "APOLLON AI tutor and academic collaboration platform",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "schemas:check": "npm --workspace=@apollon/schemas run typecheck",
+    "mobile:web": "npm --workspace=@apollon/mobile run web",
+    "mobile:typecheck": "npm --workspace=@apollon/mobile run typecheck",
+    "mobile:lint": "npm --workspace=@apollon/mobile run lint",
+    "mobile:test": "npm --workspace=@apollon/mobile run test",
+    "typecheck": "npm run schemas:check && npm run mobile:typecheck"
+  }
+}

@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://apollon.local/schemas/dual_channel_response.schema.json",
+  "title": "DualChannelResponse",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "response_id",
+    "conversation_id",
+    "message_id",
+    "mode",
+    "strategy",
+    "voice_script",
+    "visual_workspace",
+    "metadata"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "response_id": { "type": "string", "minLength": 1 },
+    "conversation_id": { "type": "string", "minLength": 1 },
+    "message_id": { "type": "string", "minLength": 1 },
+    "mode": { "type": "string", "enum": ["masterclass", "quick", "theory", "direct"] },
+    "strategy": { "type": "string", "enum": ["STUDY", "INSTANT", "ASK"] },
+    "voice_script": {
+      "type": "object",
+      "required": ["text", "segments", "estimated_duration_sec"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1 },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "text"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "text": { "type": "string", "minLength": 1 },
+              "target_block_id": { "type": ["string", "null"] }
+            },
+            "additionalProperties": false
+          }
+        },
+        "estimated_duration_sec": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "visual_workspace": {
+      "type": "object",
+      "required": ["blocks", "citations"],
+      "properties": {
+        "title": { "type": ["string", "null"] },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "type", "content"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "heading",
+                  "markdown",
+                  "equation",
+                  "derivation_step",
+                  "calculation_result",
+                  "diagram_2d",
+                  "simulation_3d",
+                  "animation_manim",
+                  "table",
+                  "assessment_prompt",
+                  "further_reading"
+                ]
+              },
+              "section_index": { "type": ["integer", "null"], "minimum": 1, "maximum": 16 },
+              "interruptible_label": { "type": ["string", "null"] },
+              "content": { "type": "object" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "citations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "url", "source_name", "source_tier", "claim_status", "verified"],
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "url": { "type": "string" },
+              "source_name": { "type": "string" },
+              "source_tier": {
+                "type": "string",
+                "enum": ["primary_institution", "peer_reviewed", "official_docs", "general_web"]
+              },
+              "claim_status": {
+                "type": "string",
+                "enum": ["established", "experimental", "theoretical", "hypothesis"]
+              },
+              "published_date": { "type": ["string", "null"] },
+              "verified": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "diagnostic_state": {
+          "type": ["object", "null"],
+          "required": ["active", "question_index", "max_questions", "question_type", "status"],
+          "properties": {
+            "active": { "type": "boolean" },
+            "question_index": { "type": "integer", "minimum": 0 },
+            "max_questions": { "type": "integer", "minimum": 1, "maximum": 10 },
+            "question_type": { "type": "string", "const": "open_ended" },
+            "status": { "type": "string", "enum": ["not_started", "in_progress", "completed", "skipped"] }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["organs_used", "verification_status", "disagreement_reconciled", "reconciliation_notes", "degraded_components", "mocked_providers", "cached", "latency_ms"],
+      "properties": {
+        "organs_used": { "type": "array", "items": { "type": "string" } },
+        "verification_status": {
+          "type": "string",
+          "enum": ["scipy_verified", "cpp_verified", "analytical", "conceptual", "partial"]
+        },
+        "disagreement_reconciled": { "type": "boolean" },
+        "reconciliation_notes": { "type": "array", "items": { "type": "string" } },
+        "degraded_components": { "type": "array", "items": { "type": "string" } },
+        "mocked_providers": { "type": "array", "items": { "type": "string" } },
+        "cached": { "type": "boolean" },
+        "latency_ms": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
