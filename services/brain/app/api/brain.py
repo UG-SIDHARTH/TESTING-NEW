@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from app.brain import BrainOrchestrator
+from app.core.cache import brain_response_cache, simulation_cache
 from app.prompts import load_all_prompts
 
 router = APIRouter(prefix="/api/v1/brain", tags=["brain"])
@@ -19,6 +20,10 @@ async def brain_status() -> dict[str, Any]:
     prompts = load_all_prompts()
     return {
         "adapters": orchestrator.get_adapter_status(),
+        "caches": {
+            "simulation": simulation_cache.stats(),
+            "brain": brain_response_cache.stats(),
+        },
         "prompts": {
             pid: {"version": p.version, "output_schema": p.output_schema_name}
             for pid, p in prompts.items()

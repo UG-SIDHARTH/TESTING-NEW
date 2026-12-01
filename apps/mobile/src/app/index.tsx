@@ -44,26 +44,36 @@ import {
   updateConversation,
   uploadAttachment,
 } from "../services/brainClient";
+import {
+  clearCachedSessionSnapshot,
+  isNetworkOrOutageError,
+  readCachedSessionSnapshot,
+  setNetworkOffline,
+  useNetworkStatus,
+  writeCachedSessionSnapshot,
+} from "../store/sessionCache";
 import { simulationStore, useSimulationStore } from "../store/simulationStore";
 import { getMonochromeTheme } from "../theme/tokens";
 
 export default function MainLearningScreen() {
   const colorScheme = useColorScheme();
   const theme = getMonochromeTheme(colorScheme);
+  const { isOffline } = useNetworkStatus();
+  const [initialSnapshot] = useState(() => readCachedSessionSnapshot());
 
-  const [mode, setMode] = useState<LearningMode>("masterclass");
-  const [visualsEnabled, setVisualsEnabled] = useState(true);
-  const [declaredLevel, setDeclaredLevel] = useState("");
+  const [mode, setMode] = useState<LearningMode>(initialSnapshot.mode);
+  const [visualsEnabled, setVisualsEnabled] = useState(initialSnapshot.visualsEnabled);
+  const [declaredLevel, setDeclaredLevel] = useState(initialSnapshot.declaredLevel);
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyQuery, setHistoryQuery] = useState("");
 
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<MessageRecord[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string | null>(initialSnapshot.activeConvId);
+  const [messages, setMessages] = useState<MessageRecord[]>(initialSnapshot.messages);
 
-  const [inputText, setInputText] = useState("");
+  const [inputText, setInputText] = useState(initialSnapshot.draftText);
   const [pendingAttachments, setPendingAttachments] = useState<AttachmentMetadata[]>([]);
   const [uploadingAsset, setUploadingAsset] = useState(false);
   const [activeInterrupt, setActiveInterrupt] = useState<InterruptContext | null>(null);
@@ -100,20 +110,49 @@ export default function MainLearningScreen() {
   }, []);
 
   useEffect(() => {
+    writeCachedSessionSnapshot({
+      activeConvId,
+      mode,
+      visualsEnabled,
+      declaredLevel,
+      messages,
+      draftText: inputText,
+    });
+  }, [activeConvId, mode, visualsEnabled, declaredLevel, messages, inputText]);
+
+  useEffect(() => {
     let cancelled = false;
     listConversations("")
       .then((items) => {
         if (!cancelled) {
           setConversations(items);
+          setNetworkOffline(false);
         }
       })
-      .catch(() => {
-        // Initial load failures surface when opening drawer or sending a turn.
+      .catch((err) => {
+        if (!cancelled && isNetworkOrOutageError(err)) {
+          setNetworkOffline(true);
+        }
       });
+
+    if (initialSnapshot.activeConvId) {
+      getConversation(initialSnapshot.activeConvId)
+        .then((detail) => {
+          if (!cancelled) {
+            setMessages(detail.messages);
+            setMode(detail.mode);
+            setVisualsEnabled(detail.visuals_enabled);
+            setDeclaredLevel(detail.declared_level ?? "");
+          }
+        })
+        .catch(() => {
+          // Retain cached local snapshot when offline or interrupted.
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialSnapshot.activeConvId]);
 
   const handleSelectConversation = useCallback(async (id: string) => {
     setBannerMsg(null);
@@ -139,6 +178,7 @@ export default function MainLearningScreen() {
     setStreamDelta("");
     setStreamStatus(null);
     setBannerMsg(null);
+    clearCachedSessionSnapshot();
   }, []);
 
   const handleRenameConversation = useCallback(
@@ -254,7 +294,20 @@ export default function MainLearningScreen() {
         );
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
-          setBannerMsg(err instanceof Error ? err.message : "Failed to stream response");
+          const msg = err instanceof Error ? err.message : "Failed to stream response";
+          if (isNetworkOrOutageError(err)) {
+            setNetworkOffline(true);
+            setMessages((prev) => prev.filter((m) => m.id !== optimisticUserMsg.id));
+            if (!overrideText && textToSend) {
+              setInputText(textToSend);
+              setPendingAttachments(attachmentsToSend);
+            }
+            setBannerMsg(
+              "Connection lost — your draft has been preserved locally. Reconnect and tap Retry."
+            );
+          } else {
+            setBannerMsg(msg);
+          }
         }
       } finally {
         setStreaming(false);
@@ -434,7 +487,31 @@ export default function MainLearningScreen() {
         />
 
         {/* Status / Permission / Error Banner */}
-        {bannerMsg ? (
+        {isOffline ? (
+          <View
+            testID="offline-banner"
+            style={[
+              styles.banner,
+              { backgroundColor: theme.surfaceElevated, borderTopColor: theme.statusError },
+            ]}
+          >
+            <Text style={[styles.bannerText, { color: theme.textPrimary }]}>
+              Offline — cached session visible. AI inference and uploads require connection.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                void refreshHistory(historyQuery);
+                if (activeConvId) {
+                  void handleSelectConversation(activeConvId);
+                }
+              }}
+              style={styles.bannerClose}
+            >
+              <Text style={[styles.bannerCloseText, { color: theme.textPrimary }]}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : bannerMsg ? (
           <View
             style={[
               styles.banner,

@@ -37,29 +37,64 @@ export default function SocialChatRoomScreen() {
   const [body, setBody] = useState("");
   const [inviteId, setInviteId] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [wsStatus, setWsStatus] = useState<"connected" | "reconnecting" | "offline">(
+    "reconnecting"
+  );
   const wsRef = useRef<WebSocket | null>(null);
+  const pendingOutboxRef = useRef<string[]>([]);
 
   useEffect(() => {
     if (!id) {
       return;
     }
     let cancelled = false;
-    getChatMessages(id)
-      .then((items) => {
-        if (!cancelled) {
-          setMessages(items);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setStatusMsg(err instanceof Error ? err.message : "Failed to load chat");
-        }
-      });
+    let reconnectAttempt = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const wsUrl = getSocialWsUrl();
-    if (wsUrl && typeof WebSocket !== "undefined") {
+    const loadHistory = () => {
+      getChatMessages(id)
+        .then((items) => {
+          if (!cancelled) {
+            setMessages(items);
+          }
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) {
+            setStatusMsg(err instanceof Error ? err.message : "Failed to load chat");
+          }
+        });
+    };
+
+    loadHistory();
+
+    const connectSocket = () => {
+      if (cancelled) {
+        return;
+      }
+      const wsUrl = getSocialWsUrl();
+      if (!wsUrl || typeof WebSocket === "undefined") {
+        setWsStatus("offline");
+        return;
+      }
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (cancelled) {
+          ws.close();
+          return;
+        }
+        reconnectAttempt = 0;
+        setWsStatus("connected");
+        const queued = [...pendingOutboxRef.current];
+        pendingOutboxRef.current = [];
+        for (const text of queued) {
+          ws.send(JSON.stringify({ type: "send_message", chat_id: id, body: text }));
+        }
+        ws.send(JSON.stringify({ type: "mark_read", chat_id: id }));
+        loadHistory();
+      };
+
       ws.onmessage = (ev) => {
         try {
           const frame = JSON.parse(String(ev.data)) as {
@@ -75,14 +110,32 @@ export default function SocialChatRoomScreen() {
           // Ignore invalid socket frames.
         }
       };
-      return () => {
-        cancelled = true;
-        ws.close();
+
+      ws.onclose = () => {
         wsRef.current = null;
+        if (cancelled) {
+          return;
+        }
+        setWsStatus("reconnecting");
+        const delayMs = Math.min(15_000, 1_500 * Math.pow(2, reconnectAttempt));
+        reconnectAttempt += 1;
+        reconnectTimer = setTimeout(connectSocket, delayMs);
       };
-    }
+
+      ws.onerror = () => {
+        setWsStatus("offline");
+      };
+    };
+
+    connectSocket();
+
     return () => {
       cancelled = true;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+      }
+      wsRef.current?.close();
+      wsRef.current = null;
     };
   }, [id]);
 
@@ -97,8 +150,14 @@ export default function SocialChatRoomScreen() {
       wsRef.current.send(JSON.stringify({ type: "send_message", chat_id: id, body: text }));
       return;
     }
-    const created = await sendChatMessage(id, text);
-    setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]));
+    try {
+      const created = await sendChatMessage(id, text);
+      setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]));
+    } catch {
+      pendingOutboxRef.current.push(text);
+      setWsStatus("offline");
+      setStatusMsg("Offline — message queued and will send automatically when reconnected.");
+    }
   };
 
   const handleInvite = async () => {
@@ -130,6 +189,21 @@ export default function SocialChatRoomScreen() {
         </Pressable>
         <Text numberOfLines={1} style={[styles.title, { color: theme.textPrimary }]}>
           {title || "Conversation"}
+        </Text>
+        <Text
+          style={[
+            styles.wsBadge,
+            {
+              color:
+                wsStatus === "connected"
+                  ? theme.statusSuccess
+                  : wsStatus === "reconnecting"
+                    ? theme.statusWarning
+                    : theme.statusError,
+            },
+          ]}
+        >
+          {wsStatus === "connected" ? "Live" : wsStatus === "reconnecting" ? "Sync..." : "Offline"}
         </Text>
       </View>
 
@@ -231,6 +305,7 @@ const styles = StyleSheet.create({
   backBtn: { minHeight: 44, paddingHorizontal: 12, borderWidth: 1, borderRadius: 10, justifyContent: "center" },
   backText: { fontSize: 13, fontWeight: "700" },
   title: { flex: 1, fontSize: 17, fontWeight: "800" },
+  wsBadge: { fontSize: 11, fontWeight: "700", textTransform: "uppercase" },
   inviteBar: { flexDirection: "row", padding: 10, gap: 8, borderBottomWidth: 1 },
   inviteInput: { flex: 1, minHeight: 44, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, fontSize: 13 },
   inviteBtn: { minHeight: 44, paddingHorizontal: 14, borderRadius: 8, justifyContent: "center" },

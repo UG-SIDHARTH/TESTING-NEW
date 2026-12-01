@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -13,11 +14,12 @@ from apollon_schemas import (
     SimulationPipelineResponse,
     SimulationType,
 )
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.bootstrap import ensure_local_student
+from app.core.cache import simulation_cache
 from app.core.sim_loader import ensure_sim_on_path
 from app.db.models import Asset
 from app.db.session import get_db_session
@@ -37,22 +39,37 @@ def _load_sim_workers():
 
 
 @router.get("/examples", response_model=list[SimulationPipelineResponse])
-async def list_verified_examples() -> list[SimulationPipelineResponse]:
-    """Return the three SciPy/C++ verified example simulations."""
+async def list_verified_examples(response: Response) -> list[SimulationPipelineResponse]:
+    """Return the three SciPy/C++ verified example simulations (cached)."""
+    cached = simulation_cache.get("examples:all")
+    if cached is not None:
+        response.headers["X-Cache"] = "HIT"
+        return cached
+
     run_pipeline, _ = _load_sim_workers()
     examples: list[SimulationPipelineResponse] = []
     for sim_type in ("projectile_motion", "two_body_orbit", "vector_field"):
         sim_3d, diagram_2d = run_pipeline(sim_type, {})  # type: ignore[arg-type]
         examples.append(SimulationPipelineResponse(sim_3d=sim_3d, diagram_2d=diagram_2d))
+    simulation_cache.set("examples:all", examples)
+    response.headers["X-Cache"] = "MISS"
     return examples
 
 
 @router.post("/compute", response_model=SimulationPipelineResponse)
 async def compute_simulation(
     payload: SimulationPipelineRequest,
+    response: Response,
     session: DbSessionDep,
 ) -> SimulationPipelineResponse:
     """Recompute 3D & 2D physics scene JSON against SciPy/C++ and optionally render Manim MP4."""
+    cache_key = json.dumps({"sim_type": payload.sim_type, "params": payload.params}, sort_keys=True)
+    if not payload.render_manim:
+        cached = simulation_cache.get(cache_key)
+        if cached is not None:
+            response.headers["X-Cache"] = "HIT"
+            return cached
+
     run_pipeline, render_manim = _load_sim_workers()
     sim_3d, diagram_2d = await asyncio.to_thread(run_pipeline, payload.sim_type, payload.params)
 
@@ -92,11 +109,15 @@ async def compute_simulation(
             )
 
     await session.commit()
-    return SimulationPipelineResponse(
+    result = SimulationPipelineResponse(
         sim_3d=sim_3d,
         diagram_2d=diagram_2d,
         manim_asset=manim_asset,
     )
+    if not payload.render_manim:
+        simulation_cache.set(cache_key, result)
+    response.headers["X-Cache"] = "MISS"
+    return result
 
 
 @router.get("/assets/{filename}")

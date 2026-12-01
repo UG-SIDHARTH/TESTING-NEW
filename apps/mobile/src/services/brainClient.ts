@@ -29,8 +29,10 @@ import {
 } from "@apollon/schemas";
 
 import { authStore } from "../store/authStore";
+import { setNetworkOffline } from "../store/sessionCache";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export function getApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
@@ -42,18 +44,38 @@ export function getApiBaseUrl(): string {
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const token = authStore.getState().token;
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    ...init,
-    headers: {
-      Accept: "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init?.body && !(init.body instanceof FormData)
-        ? { "Content-Type": "application/json" }
-        : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}${path}`, {
+      ...init,
+      signal: init?.signal ?? controller.signal,
+      headers: {
+        Accept: "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init?.body && !(init.body instanceof FormData)
+          ? { "Content-Type": "application/json" }
+          : {}),
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if ((err as Error)?.name === "AbortError") {
+      setNetworkOffline(true);
+      throw new Error("Request timed out while contacting APOLLON Brain.");
+    }
+    setNetworkOffline(true);
+    throw err;
+  }
+  clearTimeout(timeoutId);
+
   if (!response.ok) {
+    if (response.status >= 502) {
+      setNetworkOffline(true);
+    }
     let detail = `HTTP ${response.status}`;
     try {
       const errBody = (await response.json()) as { detail?: string };
@@ -65,6 +87,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new Error(detail);
   }
+  setNetworkOffline(false);
   if (response.status === 204) {
     return undefined as T;
   }
@@ -407,18 +430,29 @@ export async function streamChatTurn(
   signal?: AbortSignal
 ): Promise<void> {
   const token = authStore.getState().token;
-  const response = await fetch(`${getApiBaseUrl()}/api/v1/chat/stream`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(request),
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(request),
+      signal,
+    });
+  } catch (err) {
+    if ((err as Error)?.name !== "AbortError") {
+      setNetworkOffline(true);
+    }
+    throw err;
+  }
 
   if (!response.ok) {
+    if (response.status >= 502) {
+      setNetworkOffline(true);
+    }
     let detail = `HTTP ${response.status}`;
     try {
       const errBody = (await response.json()) as { detail?: string };
@@ -432,6 +466,7 @@ export async function streamChatTurn(
     handlers.onError?.(err);
     throw err;
   }
+  setNetworkOffline(false);
 
   const reader = response.body?.getReader();
   if (!reader) {

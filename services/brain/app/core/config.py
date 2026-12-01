@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default=60)
 
     allow_mock_providers: bool = Field(default=True)
+    rate_limit_enabled: bool = Field(default=True)
+    rate_limit_auth_per_min: int = Field(default=60)
+    rate_limit_upload_per_min: int = Field(default=60)
+    rate_limit_api_per_min: int = Field(default=300)
     ollama_base_url: str = Field(default="http://127.0.0.1:11434")
     ollama_model: str = Field(default="llama3.2:3b")
     gpt_oss_base_url: str = Field(default="")

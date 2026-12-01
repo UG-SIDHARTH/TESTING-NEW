@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -29,6 +31,7 @@ from apollon_schemas import (
 )
 
 from app.api.simulations import build_sim_blocks_for_topic
+from app.core.cache import brain_response_cache
 from app.core.config import Settings, get_settings
 from app.edu.lecture_generator import build_adaptive_lecture_blocks, build_interruption_blocks
 from app.organs import (
@@ -84,6 +87,7 @@ class BrainOrchestrator:
         limits: ConcurrencyLimits | None = None,
     ) -> None:
         self._settings = settings or get_settings()
+        self._has_custom_adapters = adapters is not None
         self._adapters: dict[str, BaseOrganAdapter] = adapters or {
             "ollama": OllamaAdapter(self._settings),
             "gpt_oss": GptOssAdapter(self._settings),
@@ -349,6 +353,38 @@ class BrainOrchestrator:
         request_id = str(uuid4())
         attachments = attachments or []
 
+        cache_key: str | None = None
+        if (
+            not self._has_custom_adapters
+            and not attachments
+            and interrupt_context is None
+            and diagnostic_state is None
+            and assessment_question is None
+            and mode in ("quick", "theory")
+        ):
+            raw_key = json.dumps(
+                {
+                    "mode": mode,
+                    "text": user_text.strip(),
+                    "visuals": visuals_enabled,
+                    "level": profile.current_knowledge_level if profile else "",
+                    "allow_mock": self._settings.allow_mock_providers,
+                },
+                sort_keys=True,
+            )
+            cache_key = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+            cached_payload = brain_response_cache.get(cache_key)
+            if isinstance(cached_payload, dict):
+                cloned = dict(cached_payload)
+                cloned["response_id"] = request_id
+                cloned["conversation_id"] = conversation_id
+                cloned["message_id"] = str(uuid4())
+                meta = dict(cloned["metadata"])
+                meta["cached"] = True
+                meta["latency_ms"] = max(0, int((time.perf_counter() - start) * 1000))
+                cloned["metadata"] = meta
+                return DualChannelResponse.model_validate(cloned)
+
         if interrupt_context is not None:
             if on_status:
                 await on_status("interrupt", f"Clarifying {interrupt_context.target_label}...")
@@ -493,13 +529,18 @@ class BrainOrchestrator:
             else:
                 degraded_components.append(f"{res.organ}:{res.status}")
 
+        reasoning_failed = not (reasoning_res and reasoning_res.status == "succeeded")
         reasoning_text = (
             str(reasoning_res.payload.get("text", reasoning_res.raw_text))
-            if reasoning_res and reasoning_res.status == "succeeded"
-            else f"Structured study guide for {route_out.topic}."
+            if not reasoning_failed
+            else (
+                "AI reasoning provider currently unavailable "
+                f"({', '.join(degraded_components) or 'outage'}). "
+                f"Presenting safe local study scaffold for {route_out.topic}."
+            )
         )
 
-        verification_status = "conceptual"
+        verification_status = "partial" if reasoning_failed else "conceptual"
         scipy_summary_spoken = ""
         scipy_payload: dict[str, Any] | None = None
         if scipy_res and scipy_res.status == "succeeded":
@@ -636,4 +677,7 @@ class BrainOrchestrator:
                 latency_ms=elapsed_ms,
             ),
         )
-        return DualChannelResponse.model_validate(response.model_dump())
+        validated = DualChannelResponse.model_validate(response.model_dump())
+        if cache_key is not None and not degraded_components:
+            brain_response_cache.set(cache_key, validated.model_dump())
+        return validated
