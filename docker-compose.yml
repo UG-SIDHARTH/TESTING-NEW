@@ -1,0 +1,64 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-apollon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-apollon}
+    volumes:
+      - apollon_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-apollon} -d ${POSTGRES_DB:-apollon}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  brain:
+    build:
+      context: .
+      dockerfile: services/brain/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      BRAIN_HOST: 0.0.0.0
+      BRAIN_PORT: 8000
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://apollon:${POSTGRES_PASSWORD}@db:5432/apollon}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8081}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set a 32+ char JWT_SECRET_KEY in .env}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      ALLOW_MOCK_PROVIDERS: ${ALLOW_MOCK_PROVIDERS:-false}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_AUTH_PER_MIN: ${RATE_LIMIT_AUTH_PER_MIN:-60}
+      RATE_LIMIT_UPLOAD_PER_MIN: ${RATE_LIMIT_UPLOAD_PER_MIN:-60}
+      RATE_LIMIT_API_PER_MIN: ${RATE_LIMIT_API_PER_MIN:-300}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      GPT_OSS_BASE_URL: ${GPT_OSS_BASE_URL:-}
+      GPT_OSS_API_KEY: ${GPT_OSS_API_KEY:-}
+      GPT_OSS_MODEL: ${GPT_OSS_MODEL:-openai/gpt-oss-20b}
+      PERPLEXITY_API_KEY: ${PERPLEXITY_API_KEY:-}
+      PERPLEXITY_MODEL: ${PERPLEXITY_MODEL:-sonar-pro}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+    ports:
+      - "8000:8000"
+    volumes:
+      - apollon_uploads:/workspace/services/brain/var
+
+  sim:
+    build:
+      context: .
+      dockerfile: services/sim/Dockerfile
+    profiles: ["sim-worker"]
+    volumes:
+      - apollon_sim_renders:/workspace/services/sim/var/renders
+
+volumes:
+  apollon_pgdata:
+  apollon_uploads:
+  apollon_sim_renders:
