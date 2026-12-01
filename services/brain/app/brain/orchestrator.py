@@ -11,11 +11,14 @@ from uuid import uuid4
 
 from apollon_schemas import (
     MODE_STRATEGY_MAP,
+    AssessmentQuestion,
     AttachmentMetadata,
     Citation,
+    CognitiveProfile,
     DiagnosticStateSummary,
     DualChannelMetadata,
     DualChannelResponse,
+    InterruptContext,
     LearningMode,
     OrchestrationPlan,
     OrchestrationTask,
@@ -26,6 +29,7 @@ from apollon_schemas import (
 )
 
 from app.core.config import Settings, get_settings
+from app.edu.lecture_generator import build_adaptive_lecture_blocks, build_interruption_blocks
 from app.organs import (
     BaseOrganAdapter,
     CppComputeAdapter,
@@ -332,6 +336,9 @@ class BrainOrchestrator:
         declared_level: str | None = None,
         diagnostic_state: DiagnosticStateSummary | None = None,
         diagnostic_question: str = "",
+        profile: CognitiveProfile | None = None,
+        interrupt_context: InterruptContext | None = None,
+        assessment_question: AssessmentQuestion | None = None,
         llm_proposed_value: float | None = None,
         llm_proposed_unit: str | None = None,
         on_status: Callable[[str, str], Awaitable[None]] | None = None,
@@ -340,6 +347,45 @@ class BrainOrchestrator:
         start = time.perf_counter()
         request_id = str(uuid4())
         attachments = attachments or []
+
+        if interrupt_context is not None:
+            if on_status:
+                await on_status("interrupt", f"Clarifying {interrupt_context.target_label}...")
+            int_blocks, int_voice = build_interruption_blocks(
+                interrupt=interrupt_context,
+                user_text=user_text,
+                profile=profile,
+            )
+            elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
+            return DualChannelResponse(
+                response_id=request_id,
+                conversation_id=conversation_id,
+                message_id=str(uuid4()),
+                mode=mode,
+                strategy=MODE_STRATEGY_MAP[mode],
+                voice_script=VoiceScript(
+                    text=int_voice,
+                    segments=[
+                        VoiceSegment(
+                            id="seg_1",
+                            text=int_voice,
+                            target_block_id=int_blocks[0].id if int_blocks else None,
+                        )
+                    ],
+                    estimated_duration_sec=round(max(2.0, len(int_voice.split()) / 2.6), 1),
+                ),
+                visual_workspace=VisualWorkspace(
+                    title=f"Clarification: {interrupt_context.target_label}",
+                    blocks=int_blocks,
+                    citations=[],
+                    diagnostic_state=diagnostic_state,
+                ),
+                metadata=DualChannelMetadata(
+                    organs_used=["ollama"],
+                    verification_status="conceptual",
+                    latency_ms=elapsed_ms,
+                ),
+            )
 
         if on_status:
             await on_status("routing", f"Classifying request under `{mode}` mode...")
@@ -429,18 +475,6 @@ class BrainOrchestrator:
         reconciliation_notes: list[str] = []
         disagreement_reconciled = False
         citations: list[Citation] = []
-        blocks: list[WorkspaceBlock] = [
-            WorkspaceBlock(
-                id="blk_head",
-                type="heading",
-                section_index=1,
-                content={
-                    "text": f"{route_out.topic} ({mode.title()} · {plan.strategy})",
-                    "level": 2,
-                },
-            )
-        ]
-
         scipy_res = results.get("t_scipy")
         cpp_res = results.get("t_cpp")
         reasoning_res = results.get("t_reasoning")
@@ -458,25 +492,19 @@ class BrainOrchestrator:
             else:
                 degraded_components.append(f"{res.organ}:{res.status}")
 
-        if reasoning_res and reasoning_res.status == "succeeded":
-            blocks.append(
-                WorkspaceBlock(
-                    id="blk_reason",
-                    type="markdown",
-                    section_index=5,
-                    interruptible_label="Explanation",
-                    content={
-                        "text": str(reasoning_res.payload.get("text", reasoning_res.raw_text))
-                    },
-                )
-            )
+        reasoning_text = (
+            str(reasoning_res.payload.get("text", reasoning_res.raw_text))
+            if reasoning_res and reasoning_res.status == "succeeded"
+            else f"Structured study guide for {route_out.topic}."
+        )
 
         verification_status = "conceptual"
         scipy_summary_spoken = ""
+        scipy_payload: dict[str, Any] | None = None
         if scipy_res and scipy_res.status == "succeeded":
             verification_status = "scipy_verified"
-            sp = scipy_res.payload
-            rec = sp.get("reconciliation") or {}
+            scipy_payload = scipy_res.payload
+            rec = scipy_payload.get("reconciliation") or {}
             if rec.get("reconciled"):
                 disagreement_reconciled = True
                 if rec.get("note"):
@@ -484,48 +512,19 @@ class BrainOrchestrator:
             elif rec.get("note"):
                 reconciliation_notes.append(str(rec["note"]))
 
-            val = sp.get("value")
-            unit = sp.get("unit")
+            val = scipy_payload.get("value")
+            unit = scipy_payload.get("unit")
             scipy_summary_spoken = (
                 f" Verified deterministic SciPy calculation yields {val:.4g} {unit}."
                 if isinstance(val, int | float)
                 else ""
             )
-            blocks.append(
-                WorkspaceBlock(
-                    id="blk_calc",
-                    type="calculation_result",
-                    section_index=9,
-                    interruptible_label="SciPy Verification",
-                    content={
-                        "problem_kind": sp.get("problem_kind"),
-                        "value": val,
-                        "unit": unit,
-                        "method": sp.get("method"),
-                        "details": sp.get("details", {}),
-                        "assumptions": sp.get("assumptions", []),
-                    },
-                )
-            )
 
+        cpp_payload: dict[str, Any] | None = None
         if cpp_res and cpp_res.status == "succeeded":
-            if cpp_res.payload.get("cpp_extension_active"):
+            cpp_payload = cpp_res.payload
+            if cpp_payload.get("cpp_extension_active"):
                 verification_status = "cpp_verified"
-            blocks.append(
-                WorkspaceBlock(
-                    id="blk_cpp",
-                    type="markdown",
-                    section_index=10,
-                    interruptible_label="Trajectory Kernel",
-                    content={
-                        "text": (
-                            f"**Numerical Kernel (`{cpp_res.payload.get('backend')}`):** "
-                            f"{cpp_res.raw_text} (relative energy drift: "
-                            f"{cpp_res.payload.get('energy_drift_rel', 0):.2e})"
-                        )
-                    },
-                )
-            )
 
         if research_res and research_res.status == "succeeded":
             for raw_cit in research_res.payload.get("citations", []):
@@ -533,6 +532,19 @@ class BrainOrchestrator:
                     citations.append(Citation.model_validate(raw_cit))
                 except Exception:
                     continue
+
+        blocks, lecture_voice = build_adaptive_lecture_blocks(
+            mode=mode,
+            subject=plan.subject,
+            topic=route_out.topic,
+            user_text=user_text,
+            profile=profile,
+            reasoning_text=reasoning_text,
+            scipy_payload=scipy_payload,
+            cpp_payload=cpp_payload,
+            assessment_question=assessment_question,
+            visuals_enabled=visuals_enabled,
+        )
 
         if attachments:
             blocks.append(
@@ -556,10 +568,7 @@ class BrainOrchestrator:
                 )
             )
 
-        voice_text = (
-            f"In {mode} mode for {route_out.topic}, we mapped your query through strategy "
-            f"{plan.strategy}.{scipy_summary_spoken}"
-        )
+        voice_text = f"{lecture_voice}{scipy_summary_spoken}"
         if disagreement_reconciled:
             voice_text += " Note that an initial model estimate was corrected using SciPy."
 

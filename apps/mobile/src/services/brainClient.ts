@@ -1,4 +1,6 @@
 import {
+  AssessmentEvaluationResult,
+  AssessmentSubmissionRequest,
   AttachmentMetadata,
   ChatStreamDeltaEvent,
   ChatStreamErrorEvent,
@@ -6,10 +8,12 @@ import {
   ChatStreamMetaEvent,
   ChatStreamStatusEvent,
   ChatTurnRequest,
+  CognitiveProfile,
   ConversationDetail,
   ConversationSummary,
   HealthRoundtripResponse,
   LearningMode,
+  SpeechToTextResponse,
   isHealthRoundtripResponse,
   validateDualChannelResponse,
 } from "@apollon/schemas";
@@ -138,6 +142,42 @@ export async function uploadAttachment(asset: UploadableAsset): Promise<Attachme
   }
 
   return requestJson<AttachmentMetadata>("/api/v1/assets/upload", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function listCognitiveProfiles(): Promise<CognitiveProfile[]> {
+  return requestJson<CognitiveProfile[]>("/api/v1/profiles/cognitive");
+}
+
+export function deleteCognitiveProfile(subject: string): Promise<void> {
+  return requestJson<void>(`/api/v1/profiles/cognitive/${encodeURIComponent(subject)}`, {
+    method: "DELETE",
+  });
+}
+
+export function submitAssessment(
+  payload: AssessmentSubmissionRequest
+): Promise<AssessmentEvaluationResult> {
+  return requestJson<AssessmentEvaluationResult>("/api/v1/assessments/submit", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function transcribeVoiceAudio(asset: UploadableAsset): Promise<SpeechToTextResponse> {
+  const form = new FormData();
+  if (asset.webFile) {
+    form.append("file", asset.webFile, asset.name);
+  } else {
+    form.append("file", {
+      uri: asset.uri,
+      name: asset.name,
+      type: asset.mimeType,
+    } as unknown as Blob);
+  }
+  return requestJson<SpeechToTextResponse>("/api/v1/voice/transcribe", {
     method: "POST",
     body: form,
   });

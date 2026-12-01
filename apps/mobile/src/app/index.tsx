@@ -1,6 +1,8 @@
 import {
   AttachmentMetadata,
   ConversationSummary,
+  InterruptContext,
+  InterruptionAction,
   LearningMode,
   MessageRecord,
 } from "@apollon/schemas";
@@ -37,6 +39,7 @@ import {
   getConversation,
   listConversations,
   streamChatTurn,
+  transcribeVoiceAudio,
   updateConversation,
   uploadAttachment,
 } from "../services/brainClient";
@@ -61,6 +64,7 @@ export default function MainLearningScreen() {
   const [inputText, setInputText] = useState("");
   const [pendingAttachments, setPendingAttachments] = useState<AttachmentMetadata[]>([]);
   const [uploadingAsset, setUploadingAsset] = useState(false);
+  const [activeInterrupt, setActiveInterrupt] = useState<InterruptContext | null>(null);
 
   const [streaming, setStreaming] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
@@ -178,7 +182,9 @@ export default function MainLearningScreen() {
         setInputText("");
       }
       const attachmentsToSend = [...pendingAttachments];
+      const interruptToSend = activeInterrupt;
       setPendingAttachments([]);
+      setActiveInterrupt(null);
 
       const optimisticUserMsg: MessageRecord = {
         id: `temp-${Date.now()}`,
@@ -212,6 +218,7 @@ export default function MainLearningScreen() {
             visuals_enabled: visualsEnabled,
             declared_level: mode === "direct" && declaredLevel.trim() ? declaredLevel.trim() : null,
             attachment_ids: attachmentsToSend.map((a) => a.asset_id),
+            interrupt_context: interruptToSend,
           },
           {
             onMeta: (meta) => {
@@ -251,6 +258,7 @@ export default function MainLearningScreen() {
     },
     [
       activeConvId,
+      activeInterrupt,
       declaredLevel,
       historyQuery,
       inputText,
@@ -278,15 +286,24 @@ export default function MainLearningScreen() {
               type: blob.type || "audio/webm",
             });
           }
-          await handleAssetPicked({
+          const uploadObj: UploadableAsset = {
             uri,
             name: `voice_${Date.now()}.m4a`,
             mimeType: Platform.OS === "web" ? "audio/webm" : "audio/m4a",
             webFile,
-          });
-          setBannerMsg(
-            "Audio recorded and attached. Speech-to-text transcription connects in Phase 4; type any note or press Send."
-          );
+          };
+          await handleAssetPicked(uploadObj);
+          try {
+            const stt = await transcribeVoiceAudio(uploadObj);
+            if (stt.transcript) {
+              setInputText((prev) => (prev ? `${prev} ${stt.transcript}` : stt.transcript));
+              setBannerMsg(`Transcribed via ${stt.provider_label}.`);
+            } else if (stt.note) {
+              setBannerMsg(stt.note);
+            }
+          } catch {
+            setBannerMsg("Audio attached. Type any question or press Send.");
+          }
         }
       } catch (err) {
         setIsRecording(false);
@@ -396,12 +413,16 @@ export default function MainLearningScreen() {
         <MessageList
           theme={theme}
           activeMode={mode}
+          conversationId={activeConvId}
           messages={messages}
           streaming={streaming}
           streamStatus={streamStatus}
           streamDelta={streamDelta}
           onUseStarterPrompt={(starter) => {
             setInputText(starter);
+          }}
+          onInterruptBlock={(ctx) => {
+            setActiveInterrupt(ctx);
           }}
         />
 
@@ -426,6 +447,52 @@ export default function MainLearningScreen() {
 
         {/* Bottom Input Dock */}
         <View style={[styles.dock, { borderTopColor: theme.border, backgroundColor: theme.background }]}>
+          {activeInterrupt ? (
+            <View
+              style={[
+                styles.interruptBox,
+                { backgroundColor: theme.surface, borderColor: theme.textPrimary },
+              ]}
+            >
+              <View style={styles.interruptTop}>
+                <Text style={[styles.interruptTitle, { color: theme.textPrimary }]}>
+                  Asking about: {activeInterrupt.target_label}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setActiveInterrupt(null)}
+                >
+                  <Text style={[styles.bannerCloseText, { color: theme.textMuted }]}>Cancel</Text>
+                </Pressable>
+              </View>
+              <View style={styles.interruptChips}>
+                {(["simpler", "deeper", "variable", "derivation"] as InterruptionAction[]).map(
+                  (act) => (
+                    <Pressable
+                      key={act}
+                      accessibilityRole="button"
+                      onPress={() =>
+                        setActiveInterrupt((prev) => (prev ? { ...prev, action: act } : null))
+                      }
+                      style={[
+                        styles.interruptChip,
+                        {
+                          borderColor:
+                            activeInterrupt.action === act ? theme.textPrimary : theme.border,
+                          backgroundColor:
+                            activeInterrupt.action === act ? theme.surfaceElevated : theme.background,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.interruptChipText, { color: theme.textPrimary }]}>
+                        {act}
+                      </Text>
+                    </Pressable>
+                  )
+                )}
+              </View>
+            </View>
+          ) : null}
           {pendingAttachments.length > 0 || uploadingAsset ? (
             <View style={styles.pendingRow}>
               {uploadingAsset ? (
@@ -621,6 +688,7 @@ export default function MainLearningScreen() {
           );
         }}
         onOpenSocialChat={() => router.push("/social")}
+        onOpenProfile={() => router.push("/profile")}
         onToggleVisuals={() => setVisualsEnabled((prev) => !prev)}
         onOpenHealth={() => router.push("/health")}
       />
@@ -718,6 +786,37 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 800,
     alignSelf: "center",
+  },
+  interruptBox: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    gap: 8,
+  },
+  interruptTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  interruptTitle: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  interruptChips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  interruptChip: {
+    minHeight: 32,
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    justifyContent: "center",
+  },
+  interruptChipText: {
+    fontSize: 12,
+    fontWeight: "600",
   },
   pendingRow: {
     flexDirection: "row",

@@ -28,6 +28,16 @@ from .contracts import (
     WorkspaceBlockType,
 )
 
+from .education import (
+    AssessmentEvaluationResult,
+    AssessmentFormat,
+    AssessmentQuestion,
+    AssessmentSubmissionRequest,
+    DiagnosticEvaluationTier,
+    InterruptContext,
+    InterruptionAction,
+    SpeechToTextResponse,
+)
 from .learning import (
     AttachmentMetadata,
     ChatTurnRequest,
@@ -40,7 +50,11 @@ from .learning import (
 )
 
 __all__ = [
+    "AssessmentEvaluationResult",
+    "AssessmentFormat",
+    "AssessmentQuestion",
     "AssessmentResultRef",
+    "AssessmentSubmissionRequest",
     "AttachmentMetadata",
     "BackendStrategy",
     "ChatTurnRequest",
@@ -51,12 +65,15 @@ __all__ = [
     "ConversationDetail",
     "ConversationSummary",
     "ConversationUpdateRequest",
+    "DiagnosticEvaluationTier",
     "DiagnosticStateSummary",
     "DualChannelMetadata",
     "DualChannelResponse",
     "HealthDatabaseStatus",
     "HealthRoundtripResponse",
     "InputType",
+    "InterruptContext",
+    "InterruptionAction",
     "KnowledgeGap",
     "KnowledgeLevel",
     "LearningMode",
@@ -68,6 +85,7 @@ __all__ = [
     "OrchestrationPlan",
     "OrchestrationTask",
     "OrganType",
+    "SpeechToTextResponse",
     "VisualWorkspace",
     "VoiceScript",
     "VoiceSegment",

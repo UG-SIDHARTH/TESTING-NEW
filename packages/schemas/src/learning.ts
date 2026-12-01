@@ -1,4 +1,5 @@
 import type { BackendStrategy, DualChannelResponse, LearningMode } from "./dualChannel.ts";
+import type { InterruptContext } from "./education.ts";
 
 export type InputType = "text" | "voice" | "image" | "document";
 
@@ -45,6 +46,7 @@ export interface ChatTurnRequest {
   visuals_enabled: boolean;
   declared_level?: string | null;
   attachment_ids: string[];
+  interrupt_context?: InterruptContext | null;
 }
 
 export interface ChatStreamMetaEvent {

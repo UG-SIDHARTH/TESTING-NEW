@@ -24,8 +24,10 @@ from app.brain import BrainOrchestrator
 from app.core.bootstrap import ensure_local_student
 from app.db.models import Asset, Conversation, Message
 from app.db.session import get_db_session
+from app.edu.assessment_engine import generate_assessment_for_subject
+from app.edu.cognitive_profiler import get_or_create_cognitive_profile, record_completed_lesson
+from app.edu.diagnostic_evaluator import advance_diagnostic_turn
 from app.services.phase2_responder import (
-    _advance_masterclass_diagnostic,
     derive_conversation_title,
     infer_subject,
 )
@@ -112,6 +114,9 @@ async def stream_chat_turn(
         role="user",
         raw_text=payload.message_text.strip(),
         input_type=payload.input_type,
+        interrupted_anchor_id=(
+            payload.interrupt_context.target_block_id if payload.interrupt_context else None
+        ),
         attachments_json=[att.model_dump() for att in attachments],
     )
     session.add(user_msg)
@@ -139,19 +144,23 @@ async def stream_chat_turn(
 
             diag_state: DiagnosticStateSummary | None = None
             diag_question = ""
-            subject = infer_subject(user_msg.raw_text or "")
-            if payload.mode == "masterclass":
+            subject = conv.subject or infer_subject(user_msg.raw_text or "")
+            topic = derive_conversation_title(user_msg.raw_text or "Scientific Topic")
+            if payload.mode == "masterclass" and payload.interrupt_context is None:
                 yield _sse_frame(
                     "status",
-                    {"stage": "diagnostic", "detail": "Updating adaptive diagnostic state..."},
+                    {"stage": "diagnostic", "detail": "Evaluating diagnostic response..."},
                 )
-                diag_state, diag_question = await _advance_masterclass_diagnostic(
+                outcome = await advance_diagnostic_turn(
                     session=session,
                     conversation_id=conv.id,
                     user_id=user.id,
                     subject=subject,
+                    topic=topic,
                     user_text=user_msg.raw_text or "Uploaded academic materials",
                 )
+                diag_state = outcome.state
+                diag_question = outcome.evaluation.next_question_text or ""
             elif payload.mode == "direct":
                 diag_state = DiagnosticStateSummary(
                     active=False,
@@ -160,6 +169,19 @@ async def stream_chat_turn(
                     question_type="open_ended",
                     status="skipped",
                 )
+
+            profile = await get_or_create_cognitive_profile(session, user.id, subject)
+            assessment_q = (
+                generate_assessment_for_subject(subject, topic)
+                if (
+                    payload.interrupt_context is None
+                    and (
+                        (payload.mode == "masterclass" and diag_state and not diag_state.active)
+                        or payload.mode == "direct"
+                    )
+                )
+                else None
+            )
 
             orchestrator = BrainOrchestrator()
             final_response = await orchestrator.run_turn(
@@ -172,8 +194,20 @@ async def stream_chat_turn(
                 declared_level=payload.declared_level,
                 diagnostic_state=diag_state,
                 diagnostic_question=diag_question,
+                profile=profile,
+                interrupt_context=payload.interrupt_context,
+                assessment_question=assessment_q,
                 on_status=_collect_status,
             )
+
+            if assessment_q is not None:
+                await record_completed_lesson(
+                    session,
+                    user_id=user.id,
+                    subject=subject,
+                    conversation_id=conv.id,
+                    topic=topic,
+                )
 
             for stage, detail in status_queue:
                 yield _sse_frame("status", {"stage": stage, "detail": detail})

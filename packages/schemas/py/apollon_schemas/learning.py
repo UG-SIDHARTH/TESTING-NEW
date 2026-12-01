@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .contracts import DualChannelResponse, LearningMode
+from .education import InterruptContext
 
 InputType = Literal["text", "voice", "image", "document"]
 
@@ -80,3 +81,4 @@ class ChatTurnRequest(BaseModel):
     visuals_enabled: bool = True
     declared_level: str | None = Field(default=None, max_length=120)
     attachment_ids: list[str] = Field(default_factory=list)
+    interrupt_context: InterruptContext | None = None
