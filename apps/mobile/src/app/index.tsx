@@ -32,6 +32,7 @@ import { HistoryDrawer } from "../features/learning/HistoryDrawer";
 import { MessageList } from "../features/learning/MessageList";
 import { ModeSelectorModal } from "../features/learning/ModeSelectorModal";
 import { OptionsMenuModal } from "../features/learning/OptionsMenuModal";
+import { ShareSessionModal } from "../features/learning/ShareSessionModal";
 import { getModeDefinition } from "../features/learning/modes";
 import {
   UploadableAsset,
@@ -80,6 +81,7 @@ export default function MainLearningScreen() {
   const [modeModalOpen, setModeModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const [isRecording, setIsRecording] = useState(false);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -692,13 +694,10 @@ export default function MainLearningScreen() {
         onCopyConversation={() => {
           void handleCopyConversation();
         }}
-        onShareConversation={() => {
-          setBannerMsg(
-            "Complete learning-session sharing (confirmation -> recipient notification -> read-only view) ships in Phase 6."
-          );
-        }}
+        onShareConversation={() => setShareOpen(true)}
         onOpenSocialChat={() => router.push("/social")}
         onOpenProfile={() => router.push("/profile")}
+        onOpenAuth={() => router.push("/auth")}
         onOpenSimLab={() => router.push("/sim3d")}
         onToggleVisuals={() => setVisualsEnabled((prev) => !prev)}
         onOpenHealth={() => router.push("/health")}
@@ -709,6 +708,15 @@ export default function MainLearningScreen() {
         theme={theme}
         onClose={() => setAttachOpen(false)}
         onAssetPicked={handleAssetPicked}
+      />
+
+      <ShareSessionModal
+        visible={shareOpen}
+        theme={theme}
+        conversationId={activeConvId}
+        onClose={() => setShareOpen(false)}
+        onShared={(msg) => setBannerMsg(msg)}
+        onOpenAuth={() => router.push("/auth")}
       />
     </SafeAreaView>
   );

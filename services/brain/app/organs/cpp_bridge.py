@@ -3,19 +3,14 @@
 from __future__ import annotations
 
 import math
-import sys
-from pathlib import Path
 from typing import Any
 
+from app.core.sim_loader import ensure_sim_on_path
 from app.organs.base import BaseOrganAdapter, OrganResult
-
-_SIM_ROOT = Path(__file__).resolve().parents[3] / "sim"
 
 
 def _load_cpp_binding():
-    sim_str = str(_SIM_ROOT)
-    if sim_str not in sys.path:
-        sys.path.insert(0, sim_str)
+    ensure_sim_on_path()
     from app.cpp.binding import is_cpp_extension_loaded, run_two_body_rk4
 
     return is_cpp_extension_loaded, run_two_body_rk4

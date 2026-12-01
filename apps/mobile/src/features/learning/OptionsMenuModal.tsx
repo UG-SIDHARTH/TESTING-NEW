@@ -12,6 +12,7 @@ interface OptionsMenuModalProps {
   onShareConversation: () => void;
   onOpenSocialChat: () => void;
   onOpenProfile: () => void;
+  onOpenAuth: () => void;
   onOpenSimLab: () => void;
   onToggleVisuals: () => void;
   onOpenHealth: () => void;
@@ -27,6 +28,7 @@ export function OptionsMenuModal({
   onShareConversation,
   onOpenSocialChat,
   onOpenProfile,
+  onOpenAuth,
   onOpenSimLab,
   onToggleVisuals,
   onOpenHealth,
@@ -38,6 +40,7 @@ export function OptionsMenuModal({
     { id: "simlab", label: "3D Simulation Lab", onPress: onOpenSimLab },
     { id: "profile", label: "Cognitive Profile", onPress: onOpenProfile },
     { id: "social", label: "Open Social Chat", onPress: onOpenSocialChat },
+    { id: "auth", label: "Account / Sign In", onPress: onOpenAuth },
     {
       id: "visuals",
       label: `Visualizations: ${visualsEnabled ? "On" : "Off"}`,

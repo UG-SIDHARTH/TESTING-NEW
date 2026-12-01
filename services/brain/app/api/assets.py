@@ -11,12 +11,13 @@ from apollon_schemas import AttachmentMetadata
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.bootstrap import ensure_local_student
-from app.db.models import Asset
+from app.core.security import get_active_or_local_user
+from app.db.models import Asset, User
 from app.db.session import get_db_session
 
 router = APIRouter(prefix="/api/v1/assets", tags=["assets"])
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
+ActiveUserDep = Annotated[User, Depends(get_active_or_local_user)]
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 UPLOAD_ROOT = Path(__file__).resolve().parents[2] / "var" / "uploads"
@@ -58,10 +59,10 @@ ALLOWED_EXT_FALLBACK: dict[str, str] = {
 @router.post("/upload", response_model=AttachmentMetadata, status_code=status.HTTP_201_CREATED)
 async def upload_asset(
     session: DbSessionDep,
+    user: ActiveUserDep,
     file: Annotated[UploadFile, File(...)],
 ) -> AttachmentMetadata:
     """Validate, hash, store, and register an uploaded academic attachment."""
-    user = await ensure_local_student(session)
     raw_name = Path(file.filename or "attachment.bin").name
     ext = Path(raw_name).suffix.lower()
 

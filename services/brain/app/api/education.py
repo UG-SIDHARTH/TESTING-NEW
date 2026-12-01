@@ -13,7 +13,8 @@ from apollon_schemas import (
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.bootstrap import ensure_local_student
+from app.core.security import get_active_or_local_user
+from app.db.models import User
 from app.db.session import get_db_session
 from app.edu.assessment_engine import (
     evaluate_assessment_submission,
@@ -27,12 +28,14 @@ from app.edu.cognitive_profiler import (
 
 router = APIRouter(prefix="/api/v1", tags=["education"])
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
+ActiveUserDep = Annotated[User, Depends(get_active_or_local_user)]
 
 
 @router.get("/profiles/cognitive", response_model=list[CognitiveProfile])
-async def get_all_cognitive_profiles(session: DbSessionDep) -> list[CognitiveProfile]:
+async def get_all_cognitive_profiles(
+    session: DbSessionDep, user: ActiveUserDep
+) -> list[CognitiveProfile]:
     """List all subject-isolated cognitive profiles for the student."""
-    user = await ensure_local_student(session)
     return await list_cognitive_profiles(session, user.id)
 
 
@@ -40,9 +43,9 @@ async def get_all_cognitive_profiles(session: DbSessionDep) -> list[CognitivePro
 async def get_subject_cognitive_profile(
     subject: str,
     session: DbSessionDep,
+    user: ActiveUserDep,
 ) -> CognitiveProfile:
     """Fetch or initialize the student's cognitive profile for a single subject."""
-    user = await ensure_local_student(session)
     profile = await get_or_create_cognitive_profile(session, user.id, subject)
     await session.commit()
     return profile
@@ -52,9 +55,9 @@ async def get_subject_cognitive_profile(
 async def delete_subject_cognitive_profile(
     subject: str,
     session: DbSessionDep,
+    user: ActiveUserDep,
 ) -> Response:
     """Allow students to delete their learning history for a specific subject."""
-    user = await ensure_local_student(session)
     deleted = await delete_cognitive_profile(session, user.id, subject)
     if not deleted:
         raise HTTPException(
@@ -78,9 +81,9 @@ async def generate_assessment(
 async def submit_assessment(
     payload: AssessmentSubmissionRequest,
     session: DbSessionDep,
+    user: ActiveUserDep,
 ) -> AssessmentEvaluationResult:
     """Evaluate a student's assessment answer and update their CognitiveProfile."""
-    user = await ensure_local_student(session)
     return await evaluate_assessment_submission(
         session,
         user_id=user.id,

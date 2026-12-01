@@ -17,12 +17,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.bootstrap import ensure_local_student
-from app.db.models import Conversation, Message
+from app.core.security import get_active_or_local_user
+from app.db.models import Conversation, Message, User
 from app.db.session import get_db_session
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["conversations"])
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
+ActiveUserDep = Annotated[User, Depends(get_active_or_local_user)]
 
 
 def serialize_conversation(conv: Conversation, message_count: int) -> ConversationSummary:
@@ -61,10 +62,10 @@ def serialize_message(msg: Message) -> MessageRecord:
 @router.get("", response_model=list[ConversationSummary])
 async def list_conversations(
     session: DbSessionDep,
+    user: ActiveUserDep,
     q: str = Query(default="", max_length=120),
 ) -> list[ConversationSummary]:
     """List persistent AI conversations ordered by most recently updated."""
-    user = await ensure_local_student(session)
     stmt = (
         select(Conversation, func.count(Message.id))
         .outerjoin(Message, Message.conversation_id == Conversation.id)
@@ -90,9 +91,9 @@ async def list_conversations(
 async def create_conversation(
     payload: ConversationCreateRequest,
     session: DbSessionDep,
+    user: ActiveUserDep,
 ) -> ConversationDetail:
     """Create a new persistent AI learning conversation."""
-    user = await ensure_local_student(session)
     conv = Conversation(
         user_id=user.id,
         title=(payload.title or "").strip() or "New Learning Session",
@@ -110,9 +111,10 @@ async def create_conversation(
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetail)
-async def get_conversation(conversation_id: str, session: DbSessionDep) -> ConversationDetail:
+async def get_conversation(
+    conversation_id: str, session: DbSessionDep, user: ActiveUserDep
+) -> ConversationDetail:
     """Fetch a single conversation with all persisted messages."""
-    user = await ensure_local_student(session)
     conv = await session.scalar(
         select(Conversation).where(
             Conversation.id == conversation_id, Conversation.user_id == user.id
@@ -140,9 +142,9 @@ async def update_conversation(
     conversation_id: str,
     payload: ConversationUpdateRequest,
     session: DbSessionDep,
+    user: ActiveUserDep,
 ) -> ConversationSummary:
     """Rename or update settings on a persisted conversation."""
-    user = await ensure_local_student(session)
     conv = await session.scalar(
         select(Conversation).where(
             Conversation.id == conversation_id, Conversation.user_id == user.id
@@ -172,9 +174,10 @@ async def update_conversation(
 
 
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_conversation(conversation_id: str, session: DbSessionDep) -> Response:
+async def delete_conversation(
+    conversation_id: str, session: DbSessionDep, user: ActiveUserDep
+) -> Response:
     """Delete a conversation and its messages/diagnostics."""
-    user = await ensure_local_student(session)
     conv = await session.scalar(
         select(Conversation).where(
             Conversation.id == conversation_id, Conversation.user_id == user.id

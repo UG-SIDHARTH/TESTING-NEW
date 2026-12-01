@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -19,20 +18,18 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.bootstrap import ensure_local_student
+from app.core.sim_loader import ensure_sim_on_path
 from app.db.models import Asset
 from app.db.session import get_db_session
 
 router = APIRouter(prefix="/api/v1/simulations", tags=["simulations"])
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
 
-_SIM_ROOT = Path(__file__).resolve().parents[3] / "sim"
 SIM_ASSETS_DIR = Path(__file__).resolve().parents[2] / "var" / "sim_assets"
 
 
 def _load_sim_workers():
-    sim_str = str(_SIM_ROOT)
-    if sim_str not in sys.path:
-        sys.path.insert(0, sim_str)
+    ensure_sim_on_path()
     from app.manim_worker.worker import render_manim_animation
     from app.three_scenes.physics_models import run_simulation_pipeline
 

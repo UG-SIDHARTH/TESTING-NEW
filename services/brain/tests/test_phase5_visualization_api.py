@@ -48,15 +48,29 @@ async def test_simulation_examples_and_recompute_endpoints(isolated_viz_db: Path
 
         c1 = await client.post(
             "/api/v1/simulations/compute",
-            json={"sim_type": "projectile_motion", "params": {"v0": 35.0, "angle_deg": 45.0}},
+            json={
+                "sim_type": "projectile_motion",
+                "params": {"v0": 35.0, "angle_deg": 45.0, "drag_coeff": 0.0},
+            },
         )
         c2 = await client.post(
             "/api/v1/simulations/compute",
+            json={
+                "sim_type": "projectile_motion",
+                "params": {"v0": 70.0, "angle_deg": 45.0, "drag_coeff": 0.0},
+            },
+        )
+        c_drag = await client.post(
+            "/api/v1/simulations/compute",
             json={"sim_type": "projectile_motion", "params": {"v0": 70.0, "angle_deg": 45.0}},
         )
-        assert c1.status_code == 200 and c2.status_code == 200
+        assert c1.status_code == 200 and c2.status_code == 200 and c_drag.status_code == 200
         assert c2.json()["sim_3d"]["computed_metrics"]["range_m"] > (
             c1.json()["sim_3d"]["computed_metrics"]["range_m"] * 2.5
+        )
+        assert (
+            c_drag.json()["sim_3d"]["computed_metrics"]["range_m"]
+            < c2.json()["sim_3d"]["computed_metrics"]["range_m"]
         )
 
 

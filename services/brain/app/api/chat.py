@@ -21,8 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.conversations import serialize_conversation, serialize_message
 from app.brain import BrainOrchestrator
-from app.core.bootstrap import ensure_local_student
-from app.db.models import Asset, Conversation, Message
+from app.core.security import get_active_or_local_user
+from app.db.models import Asset, Conversation, Message, User
 from app.db.session import get_db_session
 from app.edu.assessment_engine import generate_assessment_for_subject
 from app.edu.cognitive_profiler import get_or_create_cognitive_profile, record_completed_lesson
@@ -34,6 +34,7 @@ from app.services.phase2_responder import (
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
+ActiveUserDep = Annotated[User, Depends(get_active_or_local_user)]
 
 
 def _sse_frame(event_name: str, payload: dict) -> str:
@@ -44,6 +45,7 @@ def _sse_frame(event_name: str, payload: dict) -> str:
 async def stream_chat_turn(
     payload: ChatTurnRequest,
     session: DbSessionDep,
+    user: ActiveUserDep,
 ) -> StreamingResponse:
     """Persist user input, stream Brain progress + text deltas, and persist validated output."""
     if not payload.message_text.strip() and not payload.attachment_ids:
@@ -51,8 +53,6 @@ async def stream_chat_turn(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Provide a question, voice note, or attachment.",
         )
-
-    user = await ensure_local_student(session)
 
     conv: Conversation | None = None
     if payload.conversation_id:

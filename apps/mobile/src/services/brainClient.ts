@@ -2,6 +2,9 @@ import {
   AssessmentEvaluationResult,
   AssessmentSubmissionRequest,
   AttachmentMetadata,
+  AuthTokenResponse,
+  AuthUserSummary,
+  ChatRoomSummary,
   ChatStreamDeltaEvent,
   ChatStreamErrorEvent,
   ChatStreamFinalEvent,
@@ -13,12 +16,19 @@ import {
   ConversationSummary,
   HealthRoundtripResponse,
   LearningMode,
+  SharedSessionNotification,
+  SharedSessionView,
   SimulationPipelineRequest,
   SimulationPipelineResponse,
+  SocialChatMessage,
+  SocialPrivacySettings,
+  SocialProfileView,
   SpeechToTextResponse,
   isHealthRoundtripResponse,
   validateDualChannelResponse,
 } from "@apollon/schemas";
+
+import { authStore } from "../store/authStore";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
 
@@ -31,10 +41,12 @@ export function getApiBaseUrl(): string {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = authStore.getState().token;
   const response = await fetch(`${getApiBaseUrl()}${path}`, {
     ...init,
     headers: {
       Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.body && !(init.body instanceof FormData)
         ? { "Content-Type": "application/json" }
         : {}),
@@ -198,6 +210,152 @@ export function computeSimulation(
   });
 }
 
+// --- Phase 6 Auth, Social & Session Sharing APIs ---
+
+export function registerUser(payload: {
+  username: string;
+  email: string;
+  password: string;
+  display_name: string;
+  academic_status?: string;
+}): Promise<AuthTokenResponse> {
+  return requestJson<AuthTokenResponse>("/api/v1/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginUser(payload: {
+  username_or_email: string;
+  password: string;
+}): Promise<AuthTokenResponse> {
+  return requestJson<AuthTokenResponse>("/api/v1/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getMe(): Promise<AuthUserSummary> {
+  return requestJson<AuthUserSummary>("/api/v1/auth/me");
+}
+
+export function searchSocialUsers(query: string): Promise<SocialProfileView[]> {
+  return requestJson<SocialProfileView[]>(
+    `/api/v1/social/users/search?q=${encodeURIComponent(query)}`
+  );
+}
+
+export function getSocialProfile(usernameOrId: string): Promise<SocialProfileView> {
+  return requestJson<SocialProfileView>(
+    `/api/v1/social/profiles/${encodeURIComponent(usernameOrId)}`
+  );
+}
+
+export function updateMyProfile(payload: {
+  display_name?: string;
+  bio?: string;
+  description?: string;
+  academic_status?: string;
+  educational_interests?: string[];
+  research_interests?: string[];
+  privacy_settings?: SocialPrivacySettings;
+}): Promise<SocialProfileView> {
+  return requestJson<SocialProfileView>("/api/v1/social/profiles/me", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function followUser(userId: string): Promise<SocialProfileView> {
+  return requestJson<SocialProfileView>(`/api/v1/social/follow/${encodeURIComponent(userId)}`, {
+    method: "POST",
+  });
+}
+
+export function unfollowUser(userId: string): Promise<SocialProfileView> {
+  return requestJson<SocialProfileView>(`/api/v1/social/follow/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function listSocialChats(): Promise<ChatRoomSummary[]> {
+  return requestJson<ChatRoomSummary[]>("/api/v1/social/chats");
+}
+
+export function openDirectChat(targetUserId: string): Promise<ChatRoomSummary> {
+  return requestJson<ChatRoomSummary>("/api/v1/social/chats/direct", {
+    method: "POST",
+    body: JSON.stringify({ target_user_id: targetUserId }),
+  });
+}
+
+export function createSocialGroup(payload: {
+  name: string;
+  description: string;
+  member_ids: string[];
+}): Promise<ChatRoomSummary> {
+  return requestJson<ChatRoomSummary>("/api/v1/social/groups", {
+    method: "POST",
+    body: JSON.stringify({ ...payload, max_members: 200 }),
+  });
+}
+
+export function addGroupMember(groupId: string, userId: string): Promise<{ member_count: number }> {
+  return requestJson<{ member_count: number }>(
+    `/api/v1/social/groups/${encodeURIComponent(groupId)}/members`,
+    {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId }),
+    }
+  );
+}
+
+export function getChatMessages(chatId: string): Promise<SocialChatMessage[]> {
+  return requestJson<SocialChatMessage[]>(
+    `/api/v1/social/chats/${encodeURIComponent(chatId)}/messages`
+  );
+}
+
+export function sendChatMessage(chatId: string, body: string): Promise<SocialChatMessage> {
+  return requestJson<SocialChatMessage>(
+    `/api/v1/social/chats/${encodeURIComponent(chatId)}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    }
+  );
+}
+
+export function shareLearningSession(payload: {
+  conversation_id: string;
+  target_chat_id: string;
+  confirmed: boolean;
+}): Promise<SharedSessionView> {
+  return requestJson<SharedSessionView>("/api/v1/share/sessions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listSharedNotifications(): Promise<SharedSessionNotification[]> {
+  return requestJson<SharedSessionNotification[]>("/api/v1/share/notifications");
+}
+
+export function getSharedSession(sharedSessionId: string): Promise<SharedSessionView> {
+  return requestJson<SharedSessionView>(
+    `/api/v1/share/sessions/${encodeURIComponent(sharedSessionId)}`
+  );
+}
+
+export function getSocialWsUrl(): string | null {
+  const token = authStore.getState().token;
+  if (!token) {
+    return null;
+  }
+  const base = getApiBaseUrl().replace(/^http/, "ws");
+  return `${base}/ws/social?token=${encodeURIComponent(token)}`;
+}
+
 export interface StreamHandlers {
   onMeta?: (meta: ChatStreamMetaEvent) => void;
   onStatus?: (status: ChatStreamStatusEvent) => void;
@@ -248,11 +406,13 @@ export async function streamChatTurn(
   handlers: StreamHandlers,
   signal?: AbortSignal
 ): Promise<void> {
+  const token = authStore.getState().token;
   const response = await fetch(`${getApiBaseUrl()}/api/v1/chat/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(request),
     signal,
