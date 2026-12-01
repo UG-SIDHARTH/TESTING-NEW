@@ -1,7 +1,9 @@
 import { Simulation3DSpec } from "@apollon/schemas";
-import { useEffect, useMemo, useRef } from "react";
+import { ComponentType, useEffect, useMemo, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 import { WebView, WebViewMessageEvent } from "react-native-webview";
+
+const TypedWebView = WebView as unknown as ComponentType<Record<string, unknown>>;
 
 export interface ThreeSurfaceProps {
   simulation: Simulation3DSpec;
@@ -98,7 +100,7 @@ export function ThreeSurface({
   isDark,
   onSelectObject,
 }: ThreeSurfaceProps) {
-  const webRef = useRef<WebView | null>(null);
+  const webRef = useRef<{ postMessage: (msg: string) => void } | null>(null);
   const html = useMemo(() => buildHtmlSurface(JSON.stringify(simulation), isDark), [simulation, isDark]);
 
   useEffect(() => {
@@ -118,7 +120,7 @@ export function ThreeSurface({
 
   return (
     <View style={styles.container}>
-      <WebView
+      <TypedWebView
         ref={webRef}
         originWhitelist={["*"]}
         source={{ html }}

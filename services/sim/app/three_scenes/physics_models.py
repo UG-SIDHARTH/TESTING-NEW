@@ -93,7 +93,7 @@ def build_projectile_simulation(
         scientific_status="physically_validated",
         governing_equation="dv_x/dt = -(c/m)|v|v_x,  dv_y/dt = -g - (c/m)|v|v_y",
         explanation=(
-            "Integrated directly via SciPy solve_ivp. Raising initial speed v0 or lowering drag c/m "
+            "Integrated directly via SciPy solve_ivp. Raising initial speed v0 or lowering drag "
             "extends horizontal range and peak height."
         ),
         duration_sec=round(t_end, 3),
@@ -224,7 +224,9 @@ def build_projectile_simulation(
                 y=round(h - pad - 36 * math.sin(theta), 1),
                 symbol="v₀",
                 unit="m/s",
-                description=f"Initial launch velocity v0 = {v0:.1f} m/s at {angle_deg:.1f} degrees.",
+                description=(
+                    f"Initial launch velocity v0 = {v0:.1f} m/s at {angle_deg:.1f} degrees."
+                ),
             ),
             Diagram2DAnnotation(
                 id="ann_apex",
@@ -242,7 +244,7 @@ def build_projectile_simulation(
                 y=impact_svg[1],
                 symbol="R",
                 unit="m",
-                description=f"Total horizontal range R = {range_m:.2f} m computed via SciPy ODE event.",
+                description=f"Total horizontal range R = {range_m:.2f} m via SciPy ODE event.",
             ),
         ],
     )
@@ -460,12 +462,19 @@ def build_vector_field_simulation(
         factor = sign_dir * abs(strength_k) / (r2 * r)
         return [float(factor * pos[0]), float(factor * pos[1]), float(factor * pos[2])]
 
+    def hit_core(_s: float, pos: np.ndarray) -> float:
+        return float(np.linalg.norm(pos) - 0.35)
+
+    hit_core.terminal = True  # type: ignore[attr-defined]
+    hit_core.direction = -1  # type: ignore[attr-defined]
+
     sol = solve_ivp(
         field_rhs,
         (0.0, 1.5),
         [probe_r0, 0.4, 0.25],
-        t_eval=np.linspace(0.0, 1.5, 60),
-        rtol=1e-7,
+        events=hit_core,
+        max_step=0.05,
+        rtol=1e-6,
     )
     stream_traj = [
         [
@@ -485,7 +494,7 @@ def build_vector_field_simulation(
         governing_equation="F(r) = k * r / |r|³",
         explanation=(
             "Vector magnitudes computed via C++ inverse-square evaluator and probe streamline "
-            "integrated by SciPy solve_ivp. Changing strength k scales magnitude and flips direction when negative."
+            "integrated by SciPy solve_ivp. Changing strength k scales and flips vectors."
         ),
         duration_sec=4.0,
         parameters=[

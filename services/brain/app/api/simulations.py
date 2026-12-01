@@ -110,18 +110,24 @@ async def serve_simulation_asset(filename: str) -> FileResponse:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid asset name.")
     target = (SIM_ASSETS_DIR / safe_name).resolve()
     if not str(target).startswith(str(SIM_ASSETS_DIR.resolve())) or not target.exists():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation asset missing.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Simulation asset missing."
+        )
     return FileResponse(path=target, media_type="video/mp4", filename=safe_name)
 
 
-def build_sim_blocks_for_topic(user_text: str) -> tuple[SimulationType, SimulationPipelineResponse] | None:
+def build_sim_blocks_for_topic(
+    user_text: str,
+) -> tuple[SimulationType, SimulationPipelineResponse] | None:
     """Match a user prompt to one of the verified simulation pipelines."""
     lowered = user_text.lower()
     if any(k in lowered for k in ("projectile", "ballistic", "launch angle", "trajectory")):
         sim_type: SimulationType = "projectile_motion"
     elif any(k in lowered for k in ("orbit", "kepler", "hohmann", "two-body", "satellite")):
         sim_type = "two_body_orbit"
-    elif any(k in lowered for k in ("vector field", "inverse-square", "divergence", "flux", "gradient")):
+    elif any(
+        k in lowered for k in ("vector field", "inverse-square", "divergence", "flux", "gradient")
+    ):
         sim_type = "vector_field"
     else:
         return None

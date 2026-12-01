@@ -6,10 +6,10 @@ import json
 from pathlib import Path
 
 import pytest
-from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 
+from alembic import command
 from app.core.config import get_settings
 from app.db.session import reset_db_engine
 from app.main import create_app
