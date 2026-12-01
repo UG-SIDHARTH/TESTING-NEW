@@ -2,7 +2,7 @@ import "react-native-reanimated";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { Platform, StyleSheet, useColorScheme } from "react-native";
+import { Platform, StyleSheet, Text, useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -40,6 +40,9 @@ export default function RootLayout() {
           }}
         />
       </SafeAreaProvider>
+      <Text style={[styles.footer, { color: theme.textMuted }]}>
+        Copyright UG-SIDHARTH
+      </Text>
     </GestureHandlerRootView>
   );
 }
@@ -47,5 +50,10 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  footer: {
+    textAlign: "center",
+    fontSize: 11,
+    paddingVertical: 6,
   },
 });
