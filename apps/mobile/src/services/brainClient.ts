@@ -13,6 +13,8 @@ import {
   ConversationSummary,
   HealthRoundtripResponse,
   LearningMode,
+  SimulationPipelineRequest,
+  SimulationPipelineResponse,
   SpeechToTextResponse,
   isHealthRoundtripResponse,
   validateDualChannelResponse,
@@ -180,6 +182,19 @@ export async function transcribeVoiceAudio(asset: UploadableAsset): Promise<Spee
   return requestJson<SpeechToTextResponse>("/api/v1/voice/transcribe", {
     method: "POST",
     body: form,
+  });
+}
+
+export function listSimulationExamples(): Promise<SimulationPipelineResponse[]> {
+  return requestJson<SimulationPipelineResponse[]>("/api/v1/simulations/examples");
+}
+
+export function computeSimulation(
+  payload: SimulationPipelineRequest
+): Promise<SimulationPipelineResponse> {
+  return requestJson<SimulationPipelineResponse>("/api/v1/simulations/compute", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

@@ -28,6 +28,7 @@ from apollon_schemas import (
     WorkspaceBlock,
 )
 
+from app.api.simulations import build_sim_blocks_for_topic
 from app.core.config import Settings, get_settings
 from app.edu.lecture_generator import build_adaptive_lecture_blocks, build_interruption_blocks
 from app.organs import (
@@ -545,6 +546,34 @@ class BrainOrchestrator:
             assessment_question=assessment_question,
             visuals_enabled=visuals_enabled,
         )
+
+        if visuals_enabled and mode in ("masterclass", "direct"):
+            try:
+                sim_match = build_sim_blocks_for_topic(user_text)
+                if sim_match is not None:
+                    _, sim_bundle = sim_match
+                    blocks.append(
+                        WorkspaceBlock(
+                            id="blk_diag2d",
+                            type="diagram_2d",
+                            section_index=11,
+                            interruptible_label=sim_bundle.diagram_2d.title,
+                            content=sim_bundle.diagram_2d.model_dump(),
+                        )
+                    )
+                    blocks.append(
+                        WorkspaceBlock(
+                            id="blk_sim3d",
+                            type="simulation_3d",
+                            section_index=12,
+                            interruptible_label=sim_bundle.sim_3d.title,
+                            content=sim_bundle.sim_3d.model_dump(),
+                        )
+                    )
+                    if "threejs" not in organs_used:
+                        organs_used.append("threejs")
+            except Exception as exc:
+                degraded_components.append(f"visualization:{exc}")
 
         if attachments:
             blocks.append(

@@ -4,3 +4,4 @@ export * from "./orchestrationTask.ts";
 export * from "./health.ts";
 export * from "./learning.ts";
 export * from "./education.ts";
+export * from "./visualization.ts";

@@ -1,12 +1,15 @@
 import {
   AssessmentEvaluationResult,
   AssessmentFormat,
+  Diagram2DSpec,
   DualChannelResponse,
   InterruptContext,
   LearningMode,
   MessageRecord,
+  Simulation3DSpec,
   WorkspaceBlock,
 } from "@apollon/schemas";
+import { router } from "expo-router";
 import * as Speech from "expo-speech";
 import { useState } from "react";
 import {
@@ -20,7 +23,9 @@ import {
 } from "react-native";
 
 import { submitAssessment } from "../../services/brainClient";
+import { simulationStore } from "../../store/simulationStore";
 import { MonochromeTheme } from "../../theme/tokens";
+import { DiagramSvgCanvas } from "../viz/DiagramSvgCanvas";
 import { getModeDefinition } from "./modes";
 
 interface MessageListProps {
@@ -315,6 +320,72 @@ function WorkspaceBlockView({
       <Text style={[styles.blockHeading, { color: theme.textPrimary }]}>
         {String(c.text ?? "")}
       </Text>
+    );
+  }
+
+  if (block.type === "diagram_2d") {
+    const diag = c as unknown as Diagram2DSpec;
+    return (
+      <View
+        style={[
+          styles.innerBox,
+          { backgroundColor: theme.background, borderColor: theme.border },
+        ]}
+      >
+        <View style={styles.blockTopRow}>
+          <Text style={[styles.boxLabel, { color: theme.textMuted }]}>INTERACTIVE 2D DIAGRAM</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              simulationStore.setDiagram(diag);
+              router.push("/diagram2d");
+            }}
+            style={[styles.askChip, { borderColor: theme.textPrimary }]}
+          >
+            <Text style={[styles.askChipText, { color: theme.textPrimary }]}>
+              Open Full Screen (Zoom/Pan)
+            </Text>
+          </Pressable>
+        </View>
+        <Text style={[styles.blockHeading, { color: theme.textPrimary }]}>{diag.title}</Text>
+        <Text style={[styles.noteText, { color: theme.textSecondary }]}>{diag.subtitle}</Text>
+        <DiagramSvgCanvas diagram={diag} theme={theme} interactive={false} />
+      </View>
+    );
+  }
+
+  if (block.type === "simulation_3d") {
+    const sim = c as unknown as Simulation3DSpec;
+    return (
+      <View
+        style={[
+          styles.innerBox,
+          { backgroundColor: theme.background, borderColor: theme.textPrimary },
+        ]}
+      >
+        <View style={styles.blockTopRow}>
+          <Text style={[styles.boxLabel, { color: theme.statusSuccess }]}>
+            3D SIMULATION · {String(sim.scientific_status ?? "").replace(/_/g, " ").toUpperCase()}
+          </Text>
+        </View>
+        <Text style={[styles.blockHeading, { color: theme.textPrimary }]}>{sim.title}</Text>
+        <Text style={[styles.noteText, { color: theme.textSecondary }]}>
+          Equation: {sim.governing_equation}
+        </Text>
+        <Pressable
+          testID={`open-sim3d-${sim.sim_type}`}
+          accessibilityRole="button"
+          onPress={() => {
+            simulationStore.setSimulation(sim);
+            router.push("/sim3d");
+          }}
+          style={[styles.assessBtn, { backgroundColor: theme.buttonFill }]}
+        >
+          <Text style={[styles.assessBtnText, { color: theme.buttonText }]}>
+            Launch Interactive 3D Simulation
+          </Text>
+        </Pressable>
+      </View>
     );
   }
 

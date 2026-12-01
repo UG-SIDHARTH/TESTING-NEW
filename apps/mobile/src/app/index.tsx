@@ -43,6 +43,7 @@ import {
   updateConversation,
   uploadAttachment,
 } from "../services/brainClient";
+import { simulationStore, useSimulationStore } from "../store/simulationStore";
 import { getMonochromeTheme } from "../theme/tokens";
 
 export default function MainLearningScreen() {
@@ -65,6 +66,9 @@ export default function MainLearningScreen() {
   const [pendingAttachments, setPendingAttachments] = useState<AttachmentMetadata[]>([]);
   const [uploadingAsset, setUploadingAsset] = useState(false);
   const [activeInterrupt, setActiveInterrupt] = useState<InterruptContext | null>(null);
+  const { pendingDiagramInterrupt } = useSimulationStore();
+
+  const effectiveInterrupt = activeInterrupt ?? pendingDiagramInterrupt;
 
   const [streaming, setStreaming] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
@@ -182,9 +186,10 @@ export default function MainLearningScreen() {
         setInputText("");
       }
       const attachmentsToSend = [...pendingAttachments];
-      const interruptToSend = activeInterrupt;
+      const interruptToSend = effectiveInterrupt;
       setPendingAttachments([]);
       setActiveInterrupt(null);
+      simulationStore.setPendingInterrupt(null);
 
       const optimisticUserMsg: MessageRecord = {
         id: `temp-${Date.now()}`,
@@ -258,8 +263,8 @@ export default function MainLearningScreen() {
     },
     [
       activeConvId,
-      activeInterrupt,
       declaredLevel,
+      effectiveInterrupt,
       historyQuery,
       inputText,
       mode,
@@ -447,7 +452,7 @@ export default function MainLearningScreen() {
 
         {/* Bottom Input Dock */}
         <View style={[styles.dock, { borderTopColor: theme.border, backgroundColor: theme.background }]}>
-          {activeInterrupt ? (
+          {effectiveInterrupt ? (
             <View
               style={[
                 styles.interruptBox,
@@ -456,11 +461,14 @@ export default function MainLearningScreen() {
             >
               <View style={styles.interruptTop}>
                 <Text style={[styles.interruptTitle, { color: theme.textPrimary }]}>
-                  Asking about: {activeInterrupt.target_label}
+                  Asking about: {effectiveInterrupt.target_label}
                 </Text>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setActiveInterrupt(null)}
+                  onPress={() => {
+                    setActiveInterrupt(null);
+                    simulationStore.setPendingInterrupt(null);
+                  }}
                 >
                   <Text style={[styles.bannerCloseText, { color: theme.textMuted }]}>Cancel</Text>
                 </Pressable>
@@ -471,16 +479,18 @@ export default function MainLearningScreen() {
                     <Pressable
                       key={act}
                       accessibilityRole="button"
-                      onPress={() =>
-                        setActiveInterrupt((prev) => (prev ? { ...prev, action: act } : null))
-                      }
+                      onPress={() => {
+                        const base = effectiveInterrupt;
+                        setActiveInterrupt({ ...base, action: act });
+                        simulationStore.setPendingInterrupt(null);
+                      }}
                       style={[
                         styles.interruptChip,
                         {
                           borderColor:
-                            activeInterrupt.action === act ? theme.textPrimary : theme.border,
+                            effectiveInterrupt.action === act ? theme.textPrimary : theme.border,
                           backgroundColor:
-                            activeInterrupt.action === act ? theme.surfaceElevated : theme.background,
+                            effectiveInterrupt.action === act ? theme.surfaceElevated : theme.background,
                         },
                       ]}
                     >
@@ -689,6 +699,7 @@ export default function MainLearningScreen() {
         }}
         onOpenSocialChat={() => router.push("/social")}
         onOpenProfile={() => router.push("/profile")}
+        onOpenSimLab={() => router.push("/sim3d")}
         onToggleVisuals={() => setVisualsEnabled((prev) => !prev)}
         onOpenHealth={() => router.push("/health")}
       />
