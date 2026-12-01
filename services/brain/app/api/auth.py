@@ -67,7 +67,10 @@ async def register(payload: RegisterRequest, session: DbSessionDep) -> AuthToken
         followers_count=0,
         following_count=0,
     )
+    # Commit the user row first: Profile has an enforced FK to users on
+    # PostgreSQL, and a single flush is not guaranteed to order the inserts.
     session.add(user)
+    await session.commit()
     session.add(profile)
     await session.commit()
 

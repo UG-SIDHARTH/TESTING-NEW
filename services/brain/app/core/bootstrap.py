@@ -30,7 +30,10 @@ async def ensure_local_student(session: AsyncSession) -> User:
         description="",
         academic_status="Engineering & Science Student",
     )
+    # Commit the user row first: Profile has an enforced FK to users on
+    # PostgreSQL, and a single flush is not guaranteed to order the inserts.
     session.add(user)
+    await session.commit()
     session.add(profile)
     await session.commit()
     await session.refresh(user)
